@@ -1,0 +1,23 @@
+
+!prebuilt/*.ko
+# KallRecon 公共源码的 staging 副本（见 scripts/build_modules.sh）
+# Python 字节码（scripts/*.py 被 import 时生成）
+# hk 引擎与 KallRecon 公共源码的 staging 副本（见 scripts/build_modules.sh）
+# kbuild 中间产物
+# kernel build artifacts
+# 保留 prebuilt（WSL 验证过的产物）
+*.ko
+*.mod
+*.mod.c
+*.o
+*.o.d
+*.order
+*.py[cod]
+*.symvers
+.*.cmd
+.tmp_versions/
+Module.symvers
+__pycache__/
+extra/*/hk/
+extra/*/kallrecon/
+modules.order
