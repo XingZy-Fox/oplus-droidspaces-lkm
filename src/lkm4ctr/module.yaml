@@ -1,0 +1,10 @@
+# Public Domain since creation (AI-generated; no copyright subsists; not CC0).
+schemaVersion: 1
+id: lkm4ctr
+name: lkm4ctr Kernel Module
+summary: Auto-load lkm4ctr.ko enables Docker and containers on all currently released arm64 Android GKI KMIs; no custom kernel flash.
+description: README.md
+license: "Public Domain (AI-generated); GPL (vendor/); see copying.txt"
+tags: [android, containers, docker, kernel, root]
+release:
+  assetPattern: "lkm4ctr-kernelsu-module.zip"

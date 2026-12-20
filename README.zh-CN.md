@@ -400,18 +400,18 @@ Droidspaces 的每一项检查现在都通过，包括三项看起来模块补�
 userns 这一项要**三个修复叠加**，少任何一个都只会得到一个"检查全绿但用不了"
 的半成品：
 
-1. **暴露 `/proc/<pid>/ns/user`**（`patches/0001`）。发布符号链接只是做了一半：
+1. **暴露 `/proc/<pid>/ns/user`**（`src/lkm4ctr/glue/vendor_kernel_procfs.c`）。发布符号链接只是做了一半：
    `nsfs_evict()` 会无条件解引用 `ns->ns.ops`，而内核静态的 `init_user_ns`
    在 `CONFIG_USER_NS=n` 时没有 ops 初始化器。只加 procfs 条目的补丁会在该
    命名空间第一次被销毁时把内核打崩。所以补丁先照 `kernel/pid_namespace.c`
    处理 `init_pid_ns` 的方式给 init 命名空间装上 `vns_userns_operations`。
 
-2. **修正 mount namespace 的归属**（`patches/0002`）。`CONFIG_USER_NS=n` 时
+2. **修正 mount namespace 的归属**（`src/lkm4ctr/glue/vendor_kernel_syscalls.c`）。`CONFIG_USER_NS=n` 时
    `get_user_ns()` 被编成 `return &init_user_ns`，忽略参数。`copy_mnt_ns()`
    用它来钉住新 mount namespace 的属主，于是在子 userns 里创建出来的 mount
    namespace 仍然"属于" init —— `may_mount()` 随即对所有挂载返回 EPERM。
 
-3. **修正 `mount_capable()`**（同样在 `patches/0002`）。同一个 `get_user_ns()`
+3. **修正 `mount_capable()`**（同一个文件）。同一个 `get_user_ns()`
    bug 让 `alloc_fs_context()` 把 `fc->user_ns` 设成了 init。tmpfs / proc /
    ramfs 都带 `FS_USERNS_MOUNT`，于是走 `ns_capable(fc->user_ns, ...)` 分支
    失败。bind mount 不经过这个检查 —— 这也正是修完第 2 项后 bind 能用、

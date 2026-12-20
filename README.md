@@ -472,7 +472,7 @@ rather than faked.
 The userns one needs three separate fixes, and each one alone produces a
 partially-working namespace that still passes `droidspaces check`:
 
-1. **Publish `/proc/<pid>/ns/user`** (`patches/0001`). Publishing the symlink is
+1. **Publish `/proc/<pid>/ns/user`** (`src/lkm4ctr/glue/vendor_kernel_procfs.c`). Publishing the symlink is
    only half the job: `nsfs_evict()` dereferences `ns->ns.ops` unconditionally,
    and the kernel's static `init_user_ns` has no ops initializer when
    `CONFIG_USER_NS=n`. A patch that only adds the procfs entry crashes the
@@ -480,13 +480,13 @@ partially-working namespace that still passes `droidspaces check`:
    `vns_userns_operations` on the init namespace first, exactly the way
    `kernel/pid_namespace.c` already handles `init_pid_ns`.
 
-2. **Fix mount namespace ownership** (`patches/0002`). Under
+2. **Fix mount namespace ownership** (`src/lkm4ctr/glue/vendor_kernel_syscalls.c`). Under
    `CONFIG_USER_NS=n`, `get_user_ns()` compiles to `return &init_user_ns`,
    ignoring its argument. `copy_mnt_ns()` uses it to pin the new mount
    namespace's owner, so a namespace created from a child userns still belonged
    to init -- and `may_mount()` then rejected every mount with EPERM.
 
-3. **Fix `mount_capable()`** (also `patches/0002`). The same `get_user_ns()`
+3. **Fix `mount_capable()`** (same file). The same `get_user_ns()`
    bug makes `alloc_fs_context()` set `fc->user_ns = init`. tmpfs, proc and
    ramfs all carry `FS_USERNS_MOUNT`, so they take the
    `ns_capable(fc->user_ns, ...)` branch and fail. Bind mounts skip that check,
