@@ -195,8 +195,10 @@ jobs:
       - name: Commit metadata
         run: |
           set -euo pipefail
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          export GIT_AUTHOR_NAME="misaka5202"
+          export GIT_AUTHOR_EMAIL="misaka5202@gmail.com"
+          export GIT_COMMITTER_NAME="misaka5202"
+          export GIT_COMMITTER_EMAIL="misaka5202@gmail.com"
           git add docs/CHANGELOG-latest.md update.json
           if git diff --cached --quiet; then
             echo "元数据无变化，跳过提交 / metadata unchanged, skipping commit"
