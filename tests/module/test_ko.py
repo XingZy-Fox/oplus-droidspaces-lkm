@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise module/ko.sh (vermagic read / rewrite) on a real .ko, without a device."""
-import shutil
+"""Exercise module/ko.sh (vermagic read / rewrite) on a .ko image, without a device."""
 import subprocess
 import tempfile
 import unittest
@@ -8,7 +7,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 KO_SH = ROOT / 'module' / 'ko.sh'
-SAMPLE = ROOT / 'prebuilt' / 'devtmpfs_lkm.ko'
+
+# ko.sh only scans for the NUL-terminated "vermagic=" field, so a small
+# synthetic image is enough; no checked-in .ko binary is needed.
+SAMPLE_VERMAGIC = (b'6.1.157-android14-11-g0123456789ab SMP preempt '
+                   b'mod_unload modversions aarch64')
+
+
+def make_sample(path):
+    """Write a minimal .ko-like image with one .modinfo vermagic entry."""
+    data = b'\x7fELF' + bytes(range(1, 64)) + b'\x00' * 32
+    data += b'vermagic=' + SAMPLE_VERMAGIC + b'\x00'
+    data += b'name=droidspaces_core\x00'
+    data += b'license=GPL\x00' + b'\x00' * 64
+    path.write_bytes(data)
 
 
 def parse(path):
@@ -21,12 +33,11 @@ def parse(path):
 
 class KoVermagicTests(unittest.TestCase):
     def setUp(self):
-        if not SAMPLE.is_file():
-            self.skipTest(f'{SAMPLE} not built')
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.ko = Path(self.tmp.name) / 'sample.ko'
-        shutil.copyfile(SAMPLE, self.ko)
+        make_sample(self.ko)
+        self.orig_bytes = self.ko.read_bytes()
         self.orig_off, self.orig = parse(self.ko)
 
     def sh(self, body):
@@ -46,7 +57,7 @@ class KoVermagicTests(unittest.TestCase):
         off, got = parse(self.ko)
         self.assertEqual(got, f'{want} {self.orig.split(" ", 1)[1]}')
         self.assertEqual(off, self.orig_off)
-        self.assertEqual(self.ko.stat().st_size, SAMPLE.stat().st_size)
+        self.assertEqual(self.ko.stat().st_size, len(self.orig_bytes))
 
     def test_patch_is_idempotent(self):
         release = self.orig.split(' ', 1)[0]
@@ -63,7 +74,7 @@ class KoVermagicTests(unittest.TestCase):
 
     def test_only_the_field_changes(self):
         self.sh(f'dsl_ko_vermagic_patch "{self.ko.as_posix()}" 5.10.1')
-        old, new = SAMPLE.read_bytes(), self.ko.read_bytes()
+        old, new = self.orig_bytes, self.ko.read_bytes()
         self.assertEqual(old[:self.orig_off], new[:self.orig_off])
         tail = self.orig_off + len(self.orig) + 1
         self.assertEqual(old[tail:], new[tail:])
