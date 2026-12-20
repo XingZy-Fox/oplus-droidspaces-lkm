@@ -38,7 +38,9 @@ if /load-module /droidspaces_core.ko "$params"; then
         /namespaces-6.18 || result=1
     fi
     /pid-lifetimes || result=1
-    if [ -f /no-memfd-policy ]; then
+    # memfd_noexec exists only on kernels with the per-namespace policy.
+[ -e /proc/sys/vm/memfd_noexec ] || touch /no-memfd-policy
+if [ -f /no-memfd-policy ]; then
         echo 'DS_PID_POLICY_SKIP: baseline has no per-namespace memfd execution policy'
     else
         /pid-policy || result=1

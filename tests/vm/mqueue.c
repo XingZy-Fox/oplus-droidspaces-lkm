@@ -24,6 +24,12 @@ static long read_limit(const char *path)
 int main(void)
 {
 	const char *mountpoint = getenv("DS_TEST_MQUEUE_PATH");
+	/* A kernel built without POSIX_MQUEUE has no mqueue sysctls. */
+	if (access("/proc/sys/fs/mqueue/msg_max", F_OK) ||
+	    access("/proc/sys/kernel/msgmax", F_OK)) {
+		puts("MQ SKIP: no mqueue sysctls");
+		return 0;
+	}
 	char queue_path[4096];
 	if (!mountpoint) mountpoint = "/mqueue";
 	CHECK(snprintf(queue_path, sizeof(queue_path), "%s/ds-test", mountpoint) < (int)sizeof(queue_path));

@@ -684,18 +684,23 @@ static __nocfi noinline void *hk_exec_alloc_near(hk_vmalloc_node_range_fn fn,
 			unsigned long lo, hi;
 			void *mem;
 
+			/*
+			 * __vmalloc_node_range honours an unaligned start, and
+			 * vfree() then cannot find the area again. Align both
+			 * ends to a page.
+			 */
 			if (dir == 0) {
-				lo = near - span;
-				hi = near - SZ_4K;
-				/* 别碰镜像：窗口上界压到镜像起点 */
+				lo = PAGE_ALIGN(near - span);
+				hi = PAGE_ALIGN_DOWN(near - SZ_4K);
+				/* never touch the image: cap the window at its start */
 				if (hk_image_bounds(&img_s, &img_e) && hi > img_s)
-					hi = img_s;
+					hi = PAGE_ALIGN_DOWN(img_s);
 			} else {
-				lo = near + SZ_4K;
-				hi = near + span;
-				/* 别碰镜像：窗口下界抬到镜像终点 */
+				lo = PAGE_ALIGN(near + SZ_4K);
+				hi = PAGE_ALIGN_DOWN(near + span);
+				/* never touch the image: start above its end */
 				if (hk_image_bounds(&img_s, &img_e) && lo < img_e)
-					lo = img_e;
+					lo = PAGE_ALIGN(img_e);
 			}
 			if (lo >= hi)
 				continue;

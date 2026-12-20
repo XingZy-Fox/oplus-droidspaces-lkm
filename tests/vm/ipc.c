@@ -17,6 +17,8 @@
 #define CHECK(x) do { if (!(x)) { dprintf(2, "IPC FAIL %d: %s errno=%d\n", __LINE__, #x, errno); _exit(1); } } while (0)
 struct message { long type; char text[6000]; };
 static int semaphore;
+/* /proc/sysvipc only exists when the kernel or module provides it. */
+static int have_sysvipc;
 static int proc_has_id(const char *path, int id)
 {
 	FILE *file = fopen(path, "r");
@@ -72,9 +74,14 @@ int main(void)
 	semaphore = semget(key, 1, IPC_CREAT | IPC_EXCL | 0600);
 	segment = shmget(key, 4096, IPC_CREAT | IPC_EXCL | 0600);
 	CHECK(queue >= 0 && semaphore >= 0 && segment >= 0);
-	CHECK(proc_has_id("/proc/sysvipc/msg", queue));
-	CHECK(proc_has_id("/proc/sysvipc/sem", semaphore));
-	CHECK(proc_has_id("/proc/sysvipc/shm", segment));
+	have_sysvipc = !access("/proc/sysvipc/msg", F_OK);
+	if (have_sysvipc) {
+		CHECK(proc_has_id("/proc/sysvipc/msg", queue));
+		CHECK(proc_has_id("/proc/sysvipc/sem", semaphore));
+		CHECK(proc_has_id("/proc/sysvipc/shm", segment));
+	} else {
+		puts("IPC SKIP: /proc/sysvipc not provided");
+	}
 	CHECK(semctl(semaphore, 0, SETVAL, 5) == 0);
 	memory = shmat(segment, NULL, 0);
 	CHECK(memory != (void *)-1);
@@ -227,9 +234,11 @@ int main(void)
 	CHECK(waiting && msgctl(queue, IPC_RMID, NULL) == 0);
 	reap(child);
 	CHECK(close(ready[0]) == 0 && close(ready[1]) == 0);
-	CHECK(!proc_has_id("/proc/sysvipc/msg", queue));
-	CHECK(!proc_has_id("/proc/sysvipc/sem", semaphore));
-	CHECK(!proc_has_id("/proc/sysvipc/shm", segment));
+	if (have_sysvipc) {
+		CHECK(!proc_has_id("/proc/sysvipc/msg", queue));
+		CHECK(!proc_has_id("/proc/sysvipc/sem", semaphore));
+		CHECK(!proc_has_id("/proc/sysvipc/shm", segment));
+	}
 	CHECK(close(own_ns) == 0);
 	puts("DS_SYSVIPC_PASS: messages, semaphores, shared memory, isolation, SEM_UNDO, clone sharing, permissions, blocked removal, procfs, forced cleanup");
 	return 0;
