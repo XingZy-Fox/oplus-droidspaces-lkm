@@ -334,7 +334,7 @@ int vendor_kernel_init(void)
 		return hooked;
 	}
 
-	hooked = vns_nsfs_lifecycle_init();
+	hooked = droid_nsfs_lifecycle_init();
 	if (hooked) {
 		vns_overlay_exit();
 		vns_ipc_default_exit();
@@ -346,7 +346,7 @@ int vendor_kernel_init(void)
 	 * kernel's own exit path against the real, mismatched kmem_cache. */
 	hooked = vns_exit_hook_init();
 	if (hooked) {
-		vns_nsfs_lifecycle_exit();
+		droid_nsfs_lifecycle_exit();
 		vns_overlay_exit();
 		vns_ipc_default_exit();
 		return hooked;
@@ -355,7 +355,7 @@ int vendor_kernel_init(void)
 	hooked = shadow_hook_install_all(vendor_kernel_core_hooks, "vendor_kernel");
 	if (hooked < 0) {
 		shadow_hook_remove_all(vendor_kernel_core_hooks);
-		vns_nsfs_lifecycle_exit();
+		droid_nsfs_lifecycle_exit();
 		vns_exit_hook_exit();
 		vns_overlay_exit();
 		vns_ipc_default_exit();
@@ -365,7 +365,7 @@ int vendor_kernel_init(void)
 		LKM4CTR_ERR("vendor_kernel",
 			    "required clone, pre-wakeup namespace-copy, or user-credential lifetime hooks are unavailable");
 		shadow_hook_remove_all(vendor_kernel_core_hooks);
-		vns_nsfs_lifecycle_exit();
+		droid_nsfs_lifecycle_exit();
 		vns_exit_hook_exit();
 		vns_overlay_exit();
 		vns_ipc_default_exit();
@@ -376,7 +376,7 @@ int vendor_kernel_init(void)
 	if (hooked < 0) {
 		shadow_hook_remove_all(vendor_kernel_ipc_hooks);
 		shadow_hook_remove_all(vendor_kernel_core_hooks);
-		vns_nsfs_lifecycle_exit();
+		droid_nsfs_lifecycle_exit();
 		vns_exit_hook_exit();
 		vns_overlay_exit();
 		vns_ipc_default_exit();
@@ -500,7 +500,7 @@ static int __vendor_kernel_exit(bool module_exit)
 			return -EBUSY;
 		}
 	}
-	vns_nsfs_lifecycle_begin_exit();
+	droid_nsfs_lifecycle_begin_exit();
 	while (!module_exit && shadow_hook_inflight_count() > 0 &&
 	       waited_ms < 30000) {
 		msleep(10);
@@ -527,7 +527,7 @@ static int __vendor_kernel_exit(bool module_exit)
 				     vns_nsproxy_live_count(),
 				     vns_user_ns_live_count(),
 				     vns_ipc_ns_live_count());
-			vns_nsfs_lifecycle_abort_exit();
+			droid_nsfs_lifecycle_abort_exit();
 			vns_nsproxy_stop_abort();
 			vns_user_ns_stop_abort();
 			return err ? err : -EBUSY;
@@ -549,7 +549,7 @@ static int __vendor_kernel_exit(bool module_exit)
 		droid_mqueue_dev_ensure();
 		if (!was_quiescing)
 			shadow_hook_quiesce(false);
-		vns_nsfs_lifecycle_abort_exit();
+		droid_nsfs_lifecycle_abort_exit();
 		vns_nsproxy_stop_abort();
 		vns_user_ns_stop_abort();
 		return -EBUSY;
@@ -561,7 +561,7 @@ static int __vendor_kernel_exit(bool module_exit)
 			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
-			vns_nsfs_lifecycle_abort_exit();
+			droid_nsfs_lifecycle_abort_exit();
 			vns_nsproxy_stop_abort();
 			vns_user_ns_stop_abort();
 			return err;
@@ -571,13 +571,13 @@ static int __vendor_kernel_exit(bool module_exit)
 			     err);
 	}
 
-	err = vns_nsfs_lifecycle_prepare_exit();
+	err = droid_nsfs_lifecycle_prepare_exit();
 	if (err) {
 		if (!module_exit) {
 			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
-			vns_nsfs_lifecycle_abort_exit();
+			droid_nsfs_lifecycle_abort_exit();
 			vns_nsproxy_stop_abort();
 			vns_user_ns_stop_abort();
 			return err;
@@ -599,7 +599,7 @@ static int __vendor_kernel_exit(bool module_exit)
 			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
-			vns_nsfs_lifecycle_abort_exit();
+			droid_nsfs_lifecycle_abort_exit();
 			vns_nsproxy_stop_abort();
 			vns_user_ns_stop_abort();
 			return err;
@@ -616,7 +616,7 @@ static int __vendor_kernel_exit(bool module_exit)
 			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
-			vns_nsfs_lifecycle_abort_exit();
+			droid_nsfs_lifecycle_abort_exit();
 			vns_nsproxy_stop_abort();
 			vns_user_ns_stop_abort();
 			return err;
@@ -629,7 +629,7 @@ static int __vendor_kernel_exit(bool module_exit)
 			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
-			vns_nsfs_lifecycle_abort_exit();
+			droid_nsfs_lifecycle_abort_exit();
 			vns_nsproxy_stop_abort();
 			vns_user_ns_stop_abort();
 			return err;
@@ -647,7 +647,7 @@ static int __vendor_kernel_exit(bool module_exit)
 	shadow_hook_remove_all(vendor_kernel_ipc_hooks);
 	shadow_hook_remove_all(vendor_kernel_core_hooks);
 	vns_exit_hook_exit();
-	vns_nsfs_lifecycle_exit();
+	droid_nsfs_lifecycle_exit();
 	if (module_exit) {
 		/*
 		 * module_exit cannot veto rmmod. The kernel has already accepted

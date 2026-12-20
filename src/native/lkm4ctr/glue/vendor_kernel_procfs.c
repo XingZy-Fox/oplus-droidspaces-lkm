@@ -703,7 +703,7 @@ int vns_procfs_compat_detach_init_pidns_ops(void)
 
 	if (!shadow_hook_is_quiescing() || shadow_hook_inflight_count() ||
 	    atomic_read(&vns_procfs_inode_pin_count) ||
-	    vns_nsfs_lifecycle_pin_count())
+	    droid_nsfs_lifecycle_pin_count())
 		return -EBUSY;
 
 	spin_lock_irqsave(&vns_proc_init_pid_ns_ops_lock, flags);

@@ -41,7 +41,7 @@ LKM4CTR_GLUE_OBJS := \
 	$(LKM4CTR)/glue/vendor_kernel_ipc_compat.o \
 	$(LKM4CTR)/glue/droid_ipc_callbacks.o \
 	$(LKM4CTR)/glue/vendor_kernel_module.o \
-	$(LKM4CTR)/glue/vendor_kernel_nsfs_lifecycle.o \
+	$(LKM4CTR)/glue/droid_nsfs_lifecycle.o \
 	$(LKM4CTR)/glue/vendor_kernel_syscalls.o \
 	$(LKM4CTR)/glue/vendor_kernel_syscalls_userns.o \
 	$(LKM4CTR)/glue/vendor_kernel_procfs.o \
@@ -112,7 +112,7 @@ LKM4CTR_CFI_UNSAFE_OBJS := \
 	$(LKM4CTR)/glue/droid_overlay.o \
 	$(LKM4CTR)/glue/vendor_kernel_ovl_vfs_compat.o \
 	$(LKM4CTR)/glue/vendor_kernel_diag.o \
-	$(LKM4CTR)/glue/vendor_kernel_nsfs_lifecycle.o \
+	$(LKM4CTR)/glue/droid_nsfs_lifecycle.o \
 	$(LKM4CTR)/glue/vendor_kernel_procfs.o
 $(foreach o,$(LKM4CTR_CFI_UNSAFE_OBJS),$(eval CFLAGS_REMOVE_$(o) += $(CC_FLAGS_CFI)))
 

@@ -62,7 +62,7 @@ size_t vendor_kernel_diag_snprintf(char *buf, size_t buflen)
 			 "semundo_live: %d\n"
 			 "sem_exit_work_pending: %d\n"
 			 "mqueue_public_fs_registered: %d\n",
-			 vns_nsfs_lifecycle_pin_count(),
+			 droid_nsfs_lifecycle_pin_count(),
 			 vns_nsproxy_live_count(),
 			 vns_ipc_ns_live_count(),
 			 vns_ipc_ns_free_work_pending_count(),
