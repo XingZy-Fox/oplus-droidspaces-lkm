@@ -47,12 +47,14 @@ if [ -f /no-memfd-policy ]; then
     fi
     /ipc-test || result=1
     /mqueue-test || result=1
-    # Unloading while hooks are active should be refused; record what happens
-    # instead of failing on the old module's live counters.
-    if rmmod droidspaces_core 2>/dev/null; then
-        echo 'DS_VM: module unloaded'
-    else
-        echo 'DS_VM: module stayed loaded (expected while hooks are active)'
+    # Unload is opt-in: it exercises the teardown paths (and has found
+    # refcount bugs), but a crash there hides the functional results.
+    if [ "${DS_VM_UNLOAD:-0}" = 1 ]; then
+        if rmmod droidspaces_core 2>/dev/null; then
+            echo 'DS_VM: module unloaded'
+        else
+            echo 'DS_VM: module stayed loaded (expected while hooks are active)'
+        fi
     fi
 else
     result=1

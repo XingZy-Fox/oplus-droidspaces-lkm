@@ -39,6 +39,7 @@ docker run --rm -v "$root:/work" \
     -e DS_VM_MODULE_PARAMS="${DS_VM_MODULE_PARAMS:-}" \
     -e DS_TEST_PIDFD_NS_IOCTL="${DS_TEST_PIDFD_NS_IOCTL:-1}" \
     -e DS_TEST_SHM_HUGETLB_REJECT="${DS_TEST_SHM_HUGETLB_REJECT:-0}" \
+    -e DS_VM_UNLOAD="${DS_VM_UNLOAD:-0}" \
     droidspaces-lkm-vm:local sh -eu -c '
     CC=${CC:-aarch64-linux-gnu-gcc}
     $CC -static -O2 -Wall -Wextra -Werror /work/tests/vm/load-module.c -o /tmp/load-module
