@@ -22,6 +22,11 @@ on:
         required: false
         type: string
         default: '20260828'
+      module_params:
+        description: '传给 droidspaces_core 的模块参数 / module parameters for droidspaces_core'
+        required: false
+        type: string
+        default: ''
       drop_versions:
         description: '先去掉 __versions 再加载（单二进制支柱 3）/ Drop __versions before loading'
         required: false
@@ -453,6 +458,7 @@ jobs:
           DS_VM_KERNEL=qemu-out/Image \
           DS_VM_MODULE=qemu-out/droidspaces_core-${{ matrix.kmi }}.ko \
           DS_VM_LOG_DIR=out/vm \
+          DS_VM_MODULE_PARAMS='${{ inputs.module_params }}' \
           sh tests/vm/run.sh
 
       - name: Upload VM log
