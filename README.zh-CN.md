@@ -685,6 +685,7 @@ module/
 src/
 ├── abi/            ds_abi：BTF 解析 + 每 KMI 兜底表
 ├── hk/             钩子引擎：kprobe 与 inline 两条路由
+├── lkm4ctr/        移植的 namespace/IPC/mqueue/overlayfs 源码（并入 core）
 ├── core/           droidspaces_core 入口 + 组件框架
 ├── cgrouplimits/   pids + cpu + uart_guard 组件
 ├── devtmpfs_lkm/   devtmpfs 组件
