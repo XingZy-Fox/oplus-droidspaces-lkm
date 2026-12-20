@@ -409,18 +409,18 @@ Droidspaces 的每一项检查现在都通过，包括三项看起来模块补�
 |------|------|
 | `CPU limit support` | `droidspaces_core` 仿真 `cpu.max` + 补注册 `sched_cfs_bandwidth_slice_us` sysctl |
 | `Process limit support` | `droidspaces_core` 仿真 pids 控制器，hook `cgroup_can_fork`/`cgroup_post_fork`/`cgroup_exit`，inline 优先、kprobe 兜底 |
-| `Sandboxing (user namespaces)` | `lkm4ctr` 暴露 `/proc/<pid>/ns/user`（源码在 `src/lkm4ctr`，导入时已应用 `0001-expose-ns-user`） |
+| `Sandboxing (user namespaces)` | `lkm4ctr` 暴露 `/proc/<pid>/ns/user`（源码在 `src/native/lkm4ctr`，导入时已应用 `0001-expose-ns-user`） |
 
 userns 这一项要**三个修复叠加**，少任何一个都只会得到一个"检查全绿但用不了"
 的半成品：
 
-1. **暴露 `/proc/<pid>/ns/user`**（`src/lkm4ctr/glue/vendor_kernel_procfs.c`）。发布符号链接只是做了一半：
+1. **暴露 `/proc/<pid>/ns/user`**（`src/native/lkm4ctr/glue/vendor_kernel_procfs.c`）。发布符号链接只是做了一半：
    `nsfs_evict()` 会无条件解引用 `ns->ns.ops`，而内核静态的 `init_user_ns`
    在 `CONFIG_USER_NS=n` 时没有 ops 初始化器。只加 procfs 条目的补丁会在该
    命名空间第一次被销毁时把内核打崩。所以补丁先照 `kernel/pid_namespace.c`
    处理 `init_pid_ns` 的方式给 init 命名空间装上 `vns_userns_operations`。
 
-2. **修正 mount namespace 的归属**（`src/lkm4ctr/glue/vendor_kernel_syscalls.c`）。`CONFIG_USER_NS=n` 时
+2. **修正 mount namespace 的归属**（`src/native/lkm4ctr/glue/vendor_kernel_syscalls.c`）。`CONFIG_USER_NS=n` 时
    `get_user_ns()` 被编成 `return &init_user_ns`，忽略参数。`copy_mnt_ns()`
    用它来钉住新 mount namespace 的属主，于是在子 userns 里创建出来的 mount
    namespace 仍然"属于" init —— `may_mount()` 随即对所有挂载返回 EPERM。
@@ -694,24 +694,25 @@ module/
 ```
 src/
 ├── abi/            ds_abi：BTF 解析 + 每 KMI 兜底表
-├── hk/             钩子引擎：kprobe 与 inline 两条路由
-├── lkm4ctr/        移植的 namespace/IPC/mqueue/overlayfs 源码（并入 core）
+├── hk/             钩子引擎：kprobe 与 inline 两条路由（自维护，源自 HooKern）
 ├── core/           droidspaces_core 入口 + 组件框架
 ├── cgrouplimits/   pids + cpu + uart_guard 组件
 ├── devtmpfs_lkm/   devtmpfs 组件
-├── devtmpfs/       它的移植源码
 ├── net_ip6nat/     ip6nat 组件（IPv6 NAT）
-├── netfilter/      共用的 netfilter 辅助
-├── userns/         PID/IPC 命名空间移植
-├── compat/         版本兼容层
 ├── mali_nsfix/     Mali 命名空间修复
 ├── health/         设备端自检
 ├── kprobe_probe/   符号解析探针模块
 ├── abi_probe/      ABI 偏移探针模块
+├── native/         内核派生源码，由本仓库维护与裁剪（见 native/README.md）
+│   ├── lkm4ctr/    移植的 namespace/IPC/mqueue/overlayfs 源码（并入 core）
+│   ├── userns/     PID/IPC 命名空间移植
+│   ├── netfilter/  共用的 netfilter 辅助
+│   ├── devtmpfs/   移植的 devtmpfs 源码
+│   └── compat/     版本兼容层
 └── gki-target.h    目标头文件
 ```
 
-`droidspaces_core` 由 `src/core/`、`src/lkm4ctr/`、`src/cgrouplimits/`、
+`droidspaces_core` 由 `src/core/`、`src/native/lkm4ctr/`、`src/cgrouplimits/`、
 `src/devtmpfs_lkm/`、`src/net_ip6nat/`、内核树的 `drivers/net/macvlan.c` 与
 `src/hk/` 以 `-DDROID_COMPONENT_BUILD` 合并构建成一个模块：
 每个组件（`lkm4ctr`、`pids`、`cpu`、`uart_guard`、`devtmpfs`、`ip6nat`、
@@ -730,7 +731,7 @@ src/
 
 | 组件 | 来源 | 许可证 |
 |------|------|--------|
-| `lkm4ctr`（`src/lkm4ctr/vendor/` + `glue/`，在 `droidspaces_core` 内） | [cyanmint/lkm4ctr](https://github.com/cyanmint/lkm4ctr) | 见其 `copying.txt`；`vendor/kernel/` 源自 Linux，**GPL-2.0-only** |
+| `lkm4ctr`（`src/native/lkm4ctr/vendor/` + `glue/`，在 `droidspaces_core` 内） | [cyanmint/lkm4ctr](https://github.com/cyanmint/lkm4ctr) | 见其 `copying.txt`；`vendor/kernel/` 源自 Linux，**GPL-2.0-only** |
 | `devtmpfs_lkm` / `ip6table_nat` / `macvlan`（在 `droidspaces_core` 内） | [ai-luo2006/droidspaces-6.12-pmb110](https://github.com/ai-luo2006/droidspaces-6.12-pmb110) | GPL-2.0 |
 | `droidspaces_core`（`pids` / `cpu` / `uart_guard`） | pids 控制器的同项目 Plan B 移植 + 原创的时间片 CPU 配额 | GPL-2.0 |
 | `src/hk/` | [Dere3046/HooKern](https://github.com/Dere3046/HooKern) —— 内核 hook 库，做了适配 | GPL-2.0 |

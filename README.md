@@ -468,7 +468,7 @@ impossible from a module:
 |-------|-----|
 | `CPU limit support` | `droidspaces_core` emulates `cpu.max`, and registers the `sched_cfs_bandwidth_slice_us` sysctl the check also wants |
 | `Process limit support` | `droidspaces_core` emulates the pids controller, hooking `cgroup_can_fork`/`cgroup_post_fork`/`cgroup_exit` inline-first with a kprobe fallback |
-| `Sandboxing (user namespaces)` | `lkm4ctr` exposes `/proc/<pid>/ns/user` (vendored in `src/lkm4ctr`, patch `0001-expose-ns-user` applied at import) |
+| `Sandboxing (user namespaces)` | `lkm4ctr` exposes `/proc/<pid>/ns/user` (vendored in `src/native/lkm4ctr`, patch `0001-expose-ns-user` applied at import) |
 
 The CPU one has a second precondition that is easy to miss: Droidspaces also
 requires `/proc/sys/kernel/sched_cfs_bandwidth_slice_us` to exist, and that sysctl
@@ -481,7 +481,7 @@ rather than faked.
 The userns one needs three separate fixes, and each one alone produces a
 partially-working namespace that still passes `droidspaces check`:
 
-1. **Publish `/proc/<pid>/ns/user`** (`src/lkm4ctr/glue/vendor_kernel_procfs.c`). Publishing the symlink is
+1. **Publish `/proc/<pid>/ns/user`** (`src/native/lkm4ctr/glue/vendor_kernel_procfs.c`). Publishing the symlink is
    only half the job: `nsfs_evict()` dereferences `ns->ns.ops` unconditionally,
    and the kernel's static `init_user_ns` has no ops initializer when
    `CONFIG_USER_NS=n`. A patch that only adds the procfs entry crashes the
@@ -489,7 +489,7 @@ partially-working namespace that still passes `droidspaces check`:
    `vns_userns_operations` on the init namespace first, exactly the way
    `kernel/pid_namespace.c` already handles `init_pid_ns`.
 
-2. **Fix mount namespace ownership** (`src/lkm4ctr/glue/vendor_kernel_syscalls.c`). Under
+2. **Fix mount namespace ownership** (`src/native/lkm4ctr/glue/vendor_kernel_syscalls.c`). Under
    `CONFIG_USER_NS=n`, `get_user_ns()` compiles to `return &init_user_ns`,
    ignoring its argument. `copy_mnt_ns()` uses it to pin the new mount
    namespace's owner, so a namespace created from a child userns still belonged
@@ -793,24 +793,25 @@ Makefiles and `scripts/build_modules.sh` point at them directly:
 ```
 src/
 ├── abi/            ds_abi: BTF reader + the per-KMI fallback table
-├── hk/             hook engine: kprobe and inline backends
-├── lkm4ctr/        vendored namespace/IPC/mqueue/overlayfs sources (merged into core)
+├── hk/             hook engine: kprobe and inline backends (ours, adapted from HooKern)
 ├── core/           droidspaces_core entry + component framework
 ├── cgrouplimits/   pids + cpu + uart_guard components
 ├── devtmpfs_lkm/   the devtmpfs component
-├── devtmpfs/       its ported source
 ├── net_ip6nat/     the ip6nat component (IPv6 NAT)
-├── netfilter/      shared netfilter helpers
-├── userns/         PID/IPC namespace ports
-├── compat/         version shims
 ├── mali_nsfix/     Mali namespace fix
 ├── health/         on-device checks
 ├── kprobe_probe/   symbol-resolution probe module
 ├── abi_probe/      ABI offset probe module
+├── native/         kernel-derived sources we maintain and trim (see native/README.md)
+│   ├── lkm4ctr/    namespace/IPC/mqueue/overlayfs sources (merged into core)
+│   ├── userns/     PID/IPC namespace ports
+│   ├── netfilter/  shared netfilter helpers
+│   ├── devtmpfs/   ported devtmpfs source
+│   └── compat/     version shims
 └── gki-target.h    the target header
 ```
 
-`droidspaces_core` is one module built from `src/core/`, `src/lkm4ctr/`,
+`droidspaces_core` is one module built from `src/core/`, `src/native/lkm4ctr/`,
 `src/cgrouplimits/`, `src/devtmpfs_lkm/`, `src/net_ip6nat/`, the kernel tree's
 `drivers/net/macvlan.c` and `src/hk/` with `-DDROID_COMPONENT_BUILD`: every
 component (`lkm4ctr`, `pids`, `cpu`, `uart_guard`, `devtmpfs`, `ip6nat`,
@@ -832,7 +833,7 @@ adapted:
 
 | Component | Origin | License |
 |-----------|--------|---------|
-| `lkm4ctr` (`src/lkm4ctr/vendor/` + `glue/`, inside `droidspaces_core`) | [cyanmint/lkm4ctr](https://github.com/cyanmint/lkm4ctr) | see its `copying.txt`; `vendor/kernel/` comes from Linux, **GPL-2.0-only** |
+| `lkm4ctr` (`src/native/lkm4ctr/vendor/` + `glue/`, inside `droidspaces_core`) | [cyanmint/lkm4ctr](https://github.com/cyanmint/lkm4ctr) | see its `copying.txt`; `vendor/kernel/` comes from Linux, **GPL-2.0-only** |
 | `devtmpfs_lkm` / `ip6table_nat` / `macvlan` (in `droidspaces_core`) | [ai-luo2006/droidspaces-6.12-pmb110](https://github.com/ai-luo2006/droidspaces-6.12-pmb110) | GPL-2.0 |
 | `droidspaces_core` (`pids` / `cpu` / `uart_guard`) | pids controller ported from the same project's Plan B, plus an original CPU quota controller | GPL-2.0 |
 | `src/hk/` | [Dere3046/HooKern](https://github.com/Dere3046/HooKern) — kernel hook library, adapted | GPL-2.0 |

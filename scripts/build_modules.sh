@@ -162,7 +162,7 @@ gen_makefile() {
 # 现在完整版已并进 droidspaces_core，这里只编 lite 作为回退；编之前先 clean。
 # ---------------------------------------------------------------------------
 log "=== lkm4ctr_lite @ $KMI ==="
-LKM4CTR_SRC="$WS/src/lkm4ctr/vendor"
+LKM4CTR_SRC="$WS/src/native/lkm4ctr/vendor"
 make -C "$KDIR" M="$LKM4CTR_SRC" clean >/dev/null 2>&1 || true
 if make -C "$KDIR" M="$LKM4CTR_SRC" VNS_LITE=1 LKM4CTR_LOG_DMESG=y KCFLAGS="$GUARD_CFLAGS" modules -j"$NPROC"; then
     if [ -f "$LKM4CTR_SRC/lkm4ctr_lite.ko" ]; then
@@ -253,8 +253,8 @@ cp -r "$WS/src/hk" "$DST/hk"
 # lkm4ctr 的 vendor/ 与 glue/ 整体并入；它自带的 hk 对象不编，
 # glue/hk 用本仓库的 hk 头文件（引擎只有 src/hk 一份）。
 mkdir -p "$DST/lkm4ctr"
-cp -a "$WS/src/lkm4ctr/vendor" "$DST/lkm4ctr/"
-cp -a "$WS/src/lkm4ctr/glue" "$DST/lkm4ctr/"
+cp -a "$WS/src/native/lkm4ctr/vendor" "$DST/lkm4ctr/"
+cp -a "$WS/src/native/lkm4ctr/glue" "$DST/lkm4ctr/"
 rm -rf "$DST/lkm4ctr/glue/hk"
 cp -r "$WS/src/hk" "$DST/lkm4ctr/glue/hk"
 # macvlan is taken from the matching kernel tree, rewritten for vendor
