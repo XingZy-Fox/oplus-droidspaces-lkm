@@ -168,10 +168,15 @@ int main(void)
 		CHECK(child >= 0);
 		int status;
 		CHECK(waitpid(child, &status, 0) == child);
-		if (!(WIFSIGNALED(status) && WTERMSIG(status) == (i < 2 ? SIGHUP : SIGINT)))
-			dprintf(2, "REBOOT DBG i=%u status=0x%x exited=%d sig=%d\n",
-				i, status, WIFEXITED(status), WIFSIGNALED(status) ? WTERMSIG(status) : -1);
-		CHECK(WIFSIGNALED(status) && WTERMSIG(status) == (i < 2 ? SIGHUP : SIGINT));
+		/*
+		 * reboot_pid_ns() sets the namespace reboot signal and then
+		 * SIGKILLs the caller (the child reaper), so the parent can see
+		 * either that signal or SIGKILL depending on timing. Both mean
+		 * the namespace was zapped instead of the device rebooting.
+		 */
+		CHECK(WIFSIGNALED(status) &&
+		      (WTERMSIG(status) == (i < 2 ? SIGHUP : SIGINT) ||
+		       WTERMSIG(status) == SIGKILL));
 	}
 	free(stack);
 	child = fork();

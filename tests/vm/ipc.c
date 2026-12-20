@@ -61,7 +61,8 @@ static int wait_semval(int want)
 }
 static void undo_decrement(void)
 {
-	struct sembuf op = { 0, -1, SEM_UNDO };
+	/* Non-blocking: a wrong semval must fail, not hang the VM. */
+	struct sembuf op = { 0, -1, SEM_UNDO | IPC_NOWAIT };
 	CHECK(semop(semaphore, &op, 1) == 0);
 }
 static int shared_undo(void *arg)
