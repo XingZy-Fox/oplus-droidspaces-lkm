@@ -489,17 +489,24 @@ jobs:
           echo "=== 最终 dist / final dist ==="
           ls -lh dist/
 
-      # 最终产物按模块拆成四个 artifact，不再有 droidspaces-lkm-dist。
-      # 主包 artifact 同时带 release 需要的元数据与源码快照。
+      # 最终产物按模块拆成 artifact，不再有 droidspaces-lkm-dist。
+      # 元数据与源码快照单独一个 artifact，主包只放真正要装的那个 zip。
       #
-      # Four artifacts, one per module, instead of droidspaces-lkm-dist. The
-      # main one also carries the metadata and source snapshot release needs.
+      # One artifact per module instead of droidspaces-lkm-dist. Metadata and
+      # the source snapshot live in their own artifact; the main one holds only
+      # the installable zip.
       - name: Upload droidspaces-lkm-arm64
         uses: actions/upload-artifact@v7
         with:
           name: droidspaces-lkm-arm64
+          path: dist/droidspaces-lkm-arm64*.zip
+          if-no-files-found: error
+
+      - name: Upload source and metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: droidspaces-lkm-source
           path: |
-            dist/droidspaces-lkm-arm64*.zip
             dist/source-*.tar.gz
             dist/validation.json
             dist/version-code.txt
