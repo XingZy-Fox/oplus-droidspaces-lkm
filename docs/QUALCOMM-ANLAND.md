@@ -8,10 +8,11 @@ disconnected during testing).
 
 > **This is a historical record, not the current state.** Statements like
 > "5 LKMs" and "4 loaded fine" describe that earlier test, when there were only
-> 5 modules. There are now **8**: `droid_lkm_pids` / `droid_lkm_cpu` /
-> `uart_guard` were added, and `uart_guard` is exactly what guards against the
-> tty-related vendor kernel bugs described here. For the current module list
-> see [README.zh-CN.md](../README.zh-CN.md).
+> 5 modules. The current tree ships **3 modules**: `droidspaces_core.ko`
+> (which contains `lkm4ctr`, `devtmpfs`, `ip6nat`, `macvlan`, `pids`/`cpu`
+> and `uart_guard`), `vkms.ko` and `mali_nsfix.ko`. `uart_guard` is exactly
+> what guards against the tty-related vendor kernel bugs described here. For
+> the current module list see [README.md](../README.md).
 
 ## Summary at a glance
 

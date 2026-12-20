@@ -789,6 +789,7 @@ Makefiles and `scripts/build_modules.sh` point at them directly:
 src/
 ├── abi/            ds_abi: BTF reader + the per-KMI fallback table
 ├── hk/             hook engine: kprobe and inline backends
+├── lkm4ctr/        vendored namespace/IPC/mqueue/overlayfs sources (merged into core)
 ├── core/           droidspaces_core entry + component framework
 ├── cgrouplimits/   pids + cpu + uart_guard components
 ├── devtmpfs_lkm/   the devtmpfs component
