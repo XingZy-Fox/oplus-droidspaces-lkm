@@ -1,6 +1,6 @@
 # kprobe coverage probe: CI-only module, never packaged.
 #
-# The hk layer is compiled in whole here, exactly like devtmpfs_lkm does it.
+# The hk layer is compiled in whole here, exactly like the devtmpfs component does it.
 # No KallRecon is linked: the probe installs no resolver, every symbol comes
 # from hk's own lookup path.
 #

@@ -147,14 +147,14 @@ su -c 'rmmod droidspaces_core'
 ## 构建
 
 `scripts/build_modules.sh <KMI> <KDIR> <WORKSPACE> <OUT>` 会把 `src/core/`、
-`src/cgrouplimits/`、`src/devtmpfs_lkm/`、`src/net_ip6nat/`、内核树的
+`src/cgroup_limits/`、`src/devtmpfs/`、`src/ip6nat/`、内核树的
 `drivers/net/macvlan.c`（由 `scripts/patch_macvlan.py` 改写）与 `src/hk/` 铺到同一个
 目录，构建 `droidspaces_core-<KMI>.ko`。
 
 ## 文件
 
 ```
-src/cgrouplimits/
+src/cgroup_limits/
 ├── pids_mod.c          pids 仿真（6.12 Plan B 移植，显示层附加 "cpu"）
 ├── cpu_mod.c           cpu.max 时间片限流
 ├── uart_guard.c        tty 属性读取保护组件

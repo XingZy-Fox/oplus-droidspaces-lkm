@@ -19,7 +19,7 @@
 | [KMI 覆盖矩阵](docs/KMI-COVERAGE.zh-CN.md) | 每个 KMI 的构建矩阵与构建陷阱 |
 | [桌面与 Anland 部署指南](docs/ANLAND-DEPLOY.zh-CN.md) | Wayland 桌面部署、失败对照表、容器 tmpfs 限制 |
 | [Mali 命名空间修复](src/mali_nsfix/README.zh-CN.md) | 机制、实测数据、干跑诊断 |
-| [cgroup 限制](src/cgrouplimits/README.md) | pids/cpu 仿真的保证与限制 |
+| [cgroup 限制](src/cgroup_limits/README.md) | pids/cpu 仿真的保证与限制 |
 | [Changelog](docs/CHANGELOG.md) | 每个版本修了什么（中文维护，每条开头一行摘要） |
 | [新建 issue](https://github.com/misaka5202/droidspaces-lkm/issues/new/choose) | 表单会直接要够区分"构建问题"和"环境不匹配"的数据 |
 | [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) | 本模块服务的容器应用 |
@@ -391,7 +391,7 @@ cat $CG/cpu.max           # 50000
 cat $CG/pids.stats        # refused=N, layout=1
 ```
 
-实现细节、保证与限制：[src/cgrouplimits/README.md](src/cgrouplimits/README.md)。
+实现细节、保证与限制：[src/cgroup_limits/README.md](src/cgroup_limits/README.md)。
 
 **控制钩子。** `pids` / `cpu` 组件 hook `cgroup_can_fork` / `cgroup_post_fork` /
 `cgroup_exit` 时优先走 inline，装不上就退回 kprobe（`route=0`，默认）。
@@ -696,9 +696,9 @@ src/
 ├── abi/            ds_abi：BTF 解析 + 每 KMI 兜底表
 ├── hk/             钩子引擎：kprobe 与 inline 两条路由（自维护，源自 HooKern）
 ├── core/           droidspaces_core 入口 + 组件框架
-├── cgrouplimits/   pids + cpu + uart_guard 组件
-├── devtmpfs_lkm/   devtmpfs 组件
-├── net_ip6nat/     ip6nat 组件（IPv6 NAT）
+├── cgroup_limits/  pids + cpu + uart_guard 组件
+├── devtmpfs/       devtmpfs 组件
+├── ip6nat/         ip6nat 组件（IPv6 NAT）
 ├── mali_nsfix/     Mali 命名空间修复
 ├── health/         设备端自检
 ├── kprobe_probe/   符号解析探针模块
@@ -712,8 +712,8 @@ src/
 └── gki-target.h    目标头文件
 ```
 
-`droidspaces_core` 由 `src/core/`、`src/native/lkm4ctr/`、`src/cgrouplimits/`、
-`src/devtmpfs_lkm/`、`src/net_ip6nat/`、内核树的 `drivers/net/macvlan.c` 与
+`droidspaces_core` 由 `src/core/`、`src/native/lkm4ctr/`、`src/cgroup_limits/`、
+`src/devtmpfs/`、`src/ip6nat/`、内核树的 `drivers/net/macvlan.c` 与
 `src/hk/` 以 `-DDROID_COMPONENT_BUILD` 合并构建成一个模块：
 每个组件（`lkm4ctr`、`pids`、`cpu`、`uart_guard`、`devtmpfs`、`ip6nat`、
 `macvlan`）都提供 init/exit 对，

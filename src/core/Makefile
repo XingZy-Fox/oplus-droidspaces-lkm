@@ -2,9 +2,9 @@
 #
 # Sources are staged into one build directory by scripts/build_modules.sh:
 #   src/core/           core_main.o component.o
-#   src/cgrouplimits/   pids_mod.o cpu_mod.o uart_guard.o common.o
-#   src/devtmpfs_lkm/   devtmpfs_main.o devtmpfs.o (+ compat_61.h forced include)
-#   src/net_ip6nat/     ip6table_nat_core.o ip6t_nat_shim.o (+ ip6t_nat_shim.h)
+#   src/cgroup_limits/   pids_mod.o cpu_mod.o uart_guard.o common.o
+#   src/devtmpfs/   devtmpfs_main.o devtmpfs.o (+ compat_61.h forced include)
+#   src/ip6nat/     ip6table_nat_core.o ip6t_nat_shim.o (+ ip6t_nat_shim.h)
 #   kernel drivers/net/ macvlan.c (copied and rewritten by patch_macvlan.py)
 #   src/lkm4ctr/        vendor/ and glue/ under lkm4ctr/ (hk objects excluded)
 #   src/hk/             hk engine objects (the only hook engine in this module)

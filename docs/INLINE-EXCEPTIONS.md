@@ -15,14 +15,14 @@ This file lists every hook that does **not** follow that default, and why.
 
 | Target | Site | Why inline |
 |---|---|---|
-| `device_add` | `src/devtmpfs_lkm/devtmpfs.c:859` | The replacement takes over the whole function: it decides whether the device node is created at all (`devtmpfs` is the only source of `/dev` nodes in the container). A `pre_handler` would have to rewrite the return value and skip the body for every call, and the call site is hot (every device in the system). Inline is installed only when `devtmpfs_lkm` is enabled. |
-| `device_del` | `src/devtmpfs_lkm/devtmpfs.c:868` | Same as `device_add`: the replacement owns the whole teardown path so the node accounting stays symmetric. |
-| `cgroup_can_fork` | `src/cgrouplimits/pids_mod.c:1009` | Hot path (every fork), and the hook must be able to *return* its own verdict: the inline replacement's return value becomes the function's return value, which is how the pids limit refuses a fork. |
-| `cgroup_post_fork` | `src/cgrouplimits/pids_mod.c:1034` | Hot path (every fork); the replacement runs the original and updates the per-cgroup accounting. |
-| `cgroup_exit` | `src/cgrouplimits/pids_mod.c:1059` | Hot path (every task exit); same reason as `cgroup_post_fork`. |
+| `device_add` | `src/devtmpfs/devtmpfs.c:859` | The replacement takes over the whole function: it decides whether the device node is created at all (`devtmpfs` is the only source of `/dev` nodes in the container). A `pre_handler` would have to rewrite the return value and skip the body for every call, and the call site is hot (every device in the system). Inline is installed only when the `devtmpfs` component is enabled. |
+| `device_del` | `src/devtmpfs/devtmpfs.c:868` | Same as `device_add`: the replacement owns the whole teardown path so the node accounting stays symmetric. |
+| `cgroup_can_fork` | `src/cgroup_limits/pids_mod.c:1009` | Hot path (every fork), and the hook must be able to *return* its own verdict: the inline replacement's return value becomes the function's return value, which is how the pids limit refuses a fork. |
+| `cgroup_post_fork` | `src/cgroup_limits/pids_mod.c:1034` | Hot path (every fork); the replacement runs the original and updates the per-cgroup accounting. |
+| `cgroup_exit` | `src/cgroup_limits/pids_mod.c:1059` | Hot path (every task exit); same reason as `cgroup_post_fork`. |
 
 The cgroup hooks are tried inline first and fall back to kprobe when the entry
-writer cannot patch the function (`ctl_route` in `src/cgrouplimits/pids_mod.c`:
+writer cannot patch the function (`ctl_route` in `src/cgroup_limits/pids_mod.c`:
 `0` = auto, `1` = inline only, `2` = kprobe only). The fallback exists because
 inline hooking needs writable text and an exact entry sequence, which some
 vendor kernels refuse.

@@ -21,7 +21,7 @@
 | [KMI coverage](docs/KMI-COVERAGE.md) | the exact per-KMI build matrix and the per-KMI build traps |
 | [Desktop & Anland guide](docs/ANLAND-DEPLOY.md) | Wayland desktop deployment, failure table, container tmpfs limits |
 | [Mali namespace fix](src/mali_nsfix/README.md) | mechanism, measurements, dry-run diagnostics |
-| [cgroup limits](src/cgrouplimits/README.md) | pids/cpu emulation: guarantees and limitations |
+| [cgroup limits](src/cgroup_limits/README.md) | pids/cpu emulation: guarantees and limitations |
 | [Changelog](docs/CHANGELOG.md) | what each release fixed (Chinese-first; every entry opens with a one-line summary) |
 | [Report an issue](https://github.com/misaka5202/droidspaces-lkm/issues/new/choose) | the form asks for exactly the data needed to tell a build problem from an environment mismatch |
 | [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) | the container app these modules serve |
@@ -446,7 +446,7 @@ cat $CG/cpu.max           # 50000
 cat $CG/pids.stats        # refused=N, layout=1
 ```
 
-Details, guarantees and limitations: [src/cgrouplimits/README.md](src/cgrouplimits/README.md).
+Details, guarantees and limitations: [src/cgroup_limits/README.md](src/cgroup_limits/README.md).
 
 **Controlling the hooks.** The `pids` / `cpu` components hook
 `cgroup_can_fork` / `cgroup_post_fork` / `cgroup_exit` on the inline route first
@@ -795,9 +795,9 @@ src/
 ├── abi/            ds_abi: BTF reader + the per-KMI fallback table
 ├── hk/             hook engine: kprobe and inline backends (ours, adapted from HooKern)
 ├── core/           droidspaces_core entry + component framework
-├── cgrouplimits/   pids + cpu + uart_guard components
-├── devtmpfs_lkm/   the devtmpfs component
-├── net_ip6nat/     the ip6nat component (IPv6 NAT)
+├── cgroup_limits/  pids + cpu + uart_guard components
+├── devtmpfs/       the devtmpfs component
+├── ip6nat/         the ip6nat component (IPv6 NAT)
 ├── mali_nsfix/     Mali namespace fix
 ├── health/         on-device checks
 ├── kprobe_probe/   symbol-resolution probe module
@@ -812,7 +812,7 @@ src/
 ```
 
 `droidspaces_core` is one module built from `src/core/`, `src/native/lkm4ctr/`,
-`src/cgrouplimits/`, `src/devtmpfs_lkm/`, `src/net_ip6nat/`, the kernel tree's
+`src/cgroup_limits/`, `src/devtmpfs/`, `src/ip6nat/`, the kernel tree's
 `drivers/net/macvlan.c` and `src/hk/` with `-DDROID_COMPONENT_BUILD`: every
 component (`lkm4ctr`, `pids`, `cpu`, `uart_guard`, `devtmpfs`, `ip6nat`,
 `macvlan`) exposes an init/exit pair that `core_main.c` registers, and

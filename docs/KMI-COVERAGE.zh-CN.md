@@ -25,7 +25,7 @@
 | 模块 | 源码来源 |
 |------|---------|
 | `vkms` | `drivers/gpu/drm/vkms/` + `DRIVER_RENDER` 补丁 + 裁掉 CRC/DEBUG_FS 依赖 |
-| `droidspaces_core` | `src/core/` + `src/native/lkm4ctr/`（上游源码已移植）  + `src/cgrouplimits/`（pids + cpu + uart_guard）+ `src/devtmpfs_lkm/` + `src/net_ip6nat/`（含 5.10/5.15/6.1+ 三套签名分支）+ `drivers/net/macvlan.c`（从内核树复制，由 `scripts/patch_macvlan.py` 改写）+ `src/hk/` |
+| `droidspaces_core` | `src/core/` + `src/native/lkm4ctr/`（上游源码已移植）  + `src/cgroup_limits/`（pids + cpu + uart_guard）+ `src/devtmpfs/` + `src/ip6nat/`（含 5.10/5.15/6.1+ 三套签名分支）+ `drivers/net/macvlan.c`（从内核树复制，由 `scripts/patch_macvlan.py` 改写）+ `src/hk/` |
 | `mali_nsfix` | `src/mali_nsfix/`（kprobe，不依赖内核版本差异；仅 Mali 平台自动加载；装钩子前自校验 `struct module` 布局） |
 | `vkms` | 内核树源码 + 补丁；**默认不加载**，需在模块目录放 `enable_vkms` |
 

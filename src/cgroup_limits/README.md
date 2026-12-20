@@ -177,14 +177,14 @@ module directory and letting `service.sh` pass it.
 ## Building
 
 `scripts/build_modules.sh <KMI> <KDIR> <WORKSPACE> <OUT>` stages `src/core/`,
-`src/cgrouplimits/`, `src/devtmpfs_lkm/`, `src/net_ip6nat/`, the kernel
+`src/cgroup_limits/`, `src/devtmpfs/`, `src/ip6nat/`, the kernel
 tree's `drivers/net/macvlan.c` (rewritten by `scripts/patch_macvlan.py`) and
 `src/hk/` into one directory and builds `droidspaces_core-<KMI>.ko`.
 
 ## Files
 
 ```
-src/cgrouplimits/
+src/cgroup_limits/
 ├── pids_mod.c          pids emulation (6.12 Plan B port, plus "cpu" in visibility layer)
 ├── cpu_mod.c           cpu.max time-slice throttling
 ├── uart_guard.c        tty attribute read guard component

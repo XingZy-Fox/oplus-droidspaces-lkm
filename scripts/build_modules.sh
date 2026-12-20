@@ -8,7 +8,7 @@
 #   拿 6.1 的副本去编 5.10 必然缺字段。DDK 的 kdir 是完整内核源码树,
 #   直接用它 drivers/ 下的源码, 天然匹配该版本。
 #
-#   droidspaces_core / ip6table_nat / devtmpfs_lkm / cgroup 组件是我们自己的
+#   droidspaces_core / ip6nat / devtmpfs / cgroup 组件是我们自己的
 #   实现(内核里没有可对应的独立驱动), 跨版本失败可以接受, 记 warning 继续。
 #
 # 用法: build_modules.sh <KMI> <KDIR> <WORKSPACE> <OUT>
@@ -243,7 +243,7 @@ fi
 log "=== droidspaces_core @ $KMI ==="
 DST=/tmp/mod-core
 rm -rf "$DST"; mkdir -p "$DST"
-for d in core cgrouplimits devtmpfs_lkm net_ip6nat; do
+for d in core cgroup_limits devtmpfs ip6nat; do
     for f in "$WS/src/$d"/*.c "$WS/src/$d"/*.h; do
         [ -f "$f" ] && cp "$f" "$DST/"
     done
