@@ -181,6 +181,7 @@ int main(void)
 	CHECK(unshare(CLONE_SYSVSEM) == 0);
 	CHECK(wait_semval(5) == 5);
 	free(stack);
+	puts("IPC STEP A");
 	/* Unsharing IPC must apply the old namespace's pending undo adjustments. */
 	child = fork();
 	CHECK(child >= 0);
@@ -192,6 +193,7 @@ int main(void)
 		_exit(0);
 	}
 	reap(child);
+	puts("IPC STEP B");
 	child = fork();
 	CHECK(child >= 0);
 	if (!child) {
@@ -217,9 +219,11 @@ int main(void)
 	CHECK(!strcmp(memory, "parent memory"));
 	CHECK(shmdt(memory) == 0);
 	CHECK(shmctl(segment, IPC_STAT, &shmstat) == -1);
+	puts("IPC STEP C");
 	struct sembuf blocked_op = { 0, -6, 0 };
 	struct timespec immediate = { 0 };
 	CHECK(semtimedop(semaphore, &blocked_op, 1, &immediate) == -1 && errno == EAGAIN);
+	puts("IPC STEP D");
 	child = fork();
 	CHECK(child >= 0);
 	if (!child) {
@@ -233,6 +237,7 @@ int main(void)
 	}
 	CHECK(waiting && semctl(semaphore, 0, IPC_RMID) == 0);
 	reap(child);
+	puts("IPC STEP E");
 	int ready[2];
 	CHECK(pipe(ready) == 0);
 	child = fork();
@@ -257,12 +262,14 @@ int main(void)
 	CHECK(waiting && msgctl(queue, IPC_RMID, NULL) == 0);
 	reap(child);
 	CHECK(close(ready[0]) == 0 && close(ready[1]) == 0);
+	puts("IPC STEP F");
 	if (have_sysvipc) {
 		CHECK(!proc_has_id("/proc/sysvipc/msg", queue));
 		CHECK(!proc_has_id("/proc/sysvipc/sem", semaphore));
 		CHECK(!proc_has_id("/proc/sysvipc/shm", segment));
 	}
 	CHECK(close(own_ns) == 0);
+	puts("IPC STEP G");
 	puts("DS_SYSVIPC_PASS: messages, semaphores, shared memory, isolation, SEM_UNDO, clone sharing, permissions, blocked removal, procfs, forced cleanup");
 	return 0;
 }
