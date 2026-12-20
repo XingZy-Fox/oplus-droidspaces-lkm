@@ -63,6 +63,10 @@
   clone 现在会把任务的 `RLIMIT_NPROC` 计数转移到新 vendored user namespace
   对应的 ucounts 上。之前随后的 exec 会把凭证指到一个计数为 0 的表项，
   进程回收时 `dec_rlimit_ucounts` 下溢，内核在 `kernel/ucount.c` 报警。
+- `src/native/lkm4ctr/glue/vendor_kernel_procfs.c`：对模块加载前已创建的
+  `/proc/<pid>/ns` inode（如 `/proc/1/ns`）恢复对应任务，使容器状态检查在没有
+  `CONFIG_PID_NS` 的内核上也能解析 `/proc/1/ns/pid`。移植自 PR #12（作者
+  TwinbornPlate75）。
 
 ### 变更
 

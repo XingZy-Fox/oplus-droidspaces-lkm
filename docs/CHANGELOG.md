@@ -68,6 +68,10 @@ documented there as well.
   the new vendored user namespace. A later exec used to repoint the
   credentials at a zero-count entry, so `release_task()` underflowed it and
   the kernel warned at `kernel/ucount.c` `dec_rlimit_ucounts`.
+- `src/native/lkm4ctr/glue/vendor_kernel_procfs.c`: recover a `/proc/<pid>/ns`
+  directory's task for inodes created before the module loaded (e.g.
+  `/proc/1/ns`), so the container-status check can resolve `/proc/1/ns/pid` on
+  kernels without `CONFIG_PID_NS`. Ported from PR #12 by TwinbornPlate75.
 
 ### Changed
 
