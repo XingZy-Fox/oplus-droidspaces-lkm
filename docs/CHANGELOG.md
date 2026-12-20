@@ -47,6 +47,10 @@ documented there as well.
   `panic-latest.txt` / `panic-prev.txt` and unchanged content is dropped.
 - `module/service.sh`: the hang snapshot filters vendor watchdog spam
   (`[wdk-c]`, `wdt_dump_cntcv`) before taking the dmesg tail.
+- `src/hk/hk_kprobe.c`: call `register_kprobe()` / `unregister_kprobe()`
+  directly instead of resolving them through `__symbol_get()`. Vendor kernels
+  such as Qualcomm 6.1.138 do not export `__symbol_get` / `__symbol_put`, so
+  `droidspaces_core` failed to load on them with `Unknown symbol __symbol_get`.
 
 ### Changed
 

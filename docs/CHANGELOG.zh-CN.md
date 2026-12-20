@@ -43,6 +43,10 @@
   `panic-prev.txt`。
 - `module/service.sh`：卡死快照在取 dmesg 尾部前过滤厂商 watchdog 刷屏
   （`[wdk-c]`、`wdt_dump_cntcv`）。
+- `src/hk/hk_kprobe.c`：直接调用 `register_kprobe()` / `unregister_kprobe()`，
+  不再通过 `__symbol_get()` 解析。高通 6.1.138 等厂商内核不导出
+  `__symbol_get` / `__symbol_put`，导致 `droidspaces_core` 加载时报
+  `Unknown symbol __symbol_get`。
 
 ### 变更
 

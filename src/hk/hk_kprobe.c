@@ -17,8 +17,6 @@
 #include "hk.h"
 #include "hk_kprobe.h"
 
-typedef int (*register_kprobe_fn)(struct kprobe *p);
-typedef void (*unregister_kprobe_fn)(struct kprobe *p);
 typedef bool (*within_blacklist_fn)(unsigned long addr);
 typedef int (*core_text_fn)(unsigned long addr);
 typedef bool (*module_text_fn)(unsigned long addr);
@@ -47,42 +45,25 @@ static size_t g_blacklist_count;
 static bool g_blacklist_cleared;
 static DEFINE_MUTEX(g_blacklist_lock);
 
+/*
+ * Call the exported API directly. hk_kprobe_lookup() is the bootstrap that
+ * needs register_kprobe before any resolver exists, so this path cannot go
+ * through hk_resolve() (it re-enters here and refuses while busy).
+ *
+ * __symbol_get()/__symbol_put() are not exported by every vendor kernel
+ * (e.g. Qualcomm 6.1.138), and referencing them made droidspaces_core fail to
+ * load with "Unknown symbol __symbol_get". Both functions are GPL-exported on
+ * GKI kernels and already called directly by uart_guard.c, so they add no new
+ * load-time dependency.
+ */
 static __nocfi int call_register_kprobe(struct kprobe *p)
 {
-	register_kprobe_fn fn;
-	int ret;
-
-	fn = (register_kprobe_fn)hk_resolve("register_kprobe");
-	if (fn)
-		return fn(p);
-	/*
-	 * resolving this symbol re-enters hk_kprobe_lookup, which is busy and
-	 * refuses, so without a consumer resolver it is never found that way.
-	 * register_kprobe is exported GPL: ask the export table instead and
-	 * hold the module reference only for the call
-	 */
-	fn = (register_kprobe_fn)__symbol_get("register_kprobe");
-	if (!fn)
-		return -ENODATA;
-	ret = fn(p);
-	__symbol_put("register_kprobe");
-	return ret;
+	return register_kprobe(p);
 }
 
 static __nocfi int call_unregister_kprobe(struct kprobe *p)
 {
-	unregister_kprobe_fn fn;
-
-	fn = (unregister_kprobe_fn)hk_resolve("unregister_kprobe");
-	if (fn) {
-		fn(p);
-		return 0;
-	}
-	fn = (unregister_kprobe_fn)__symbol_get("unregister_kprobe");
-	if (!fn)
-		return -ENODATA;
-	fn(p);
-	__symbol_put("unregister_kprobe");
+	unregister_kprobe(p);
 	return 0;
 }
 
