@@ -49,7 +49,11 @@ if /load-module /droidspaces_core.ko "$params"; then
     if [ -x /namespaces-6.18 ]; then
         /namespaces-6.18 || result=1
     fi
-    /pid-lifetimes || result=1
+    if [ -e /sys/kernel/btf/vmlinux ]; then
+        /pid-lifetimes || result=1
+    else
+        echo 'DS_VM: SKIP pid-lifetimes (no kernel BTF)'
+    fi
     # memfd_noexec exists only on kernels with the per-namespace policy.
 [ -e /proc/sys/vm/memfd_noexec ] || touch /no-memfd-policy
 if [ -f /no-memfd-policy ]; then

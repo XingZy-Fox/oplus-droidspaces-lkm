@@ -147,6 +147,11 @@ int main(void)
 	for (unsigned nr = 2; nr <= 6; nr++) {
 		if (nr == 3 || nr == 4) continue;
 		int nsfd = ioctl(self_pidfd, _IO(0xff, nr), 0);
+		if (nsfd < 0 && errno == ENOTTY) {
+			/* Older kernels do not implement the NS_GET ioctls. */
+			puts("NAMESPACES SKIP: pidfd NS_GET ioctls unsupported");
+			break;
+		}
 		CHECK(nsfd >= 0);
 		CHECK(fstat(nsfd, &restored) == 0);
 		CHECK(close(nsfd) == 0);
