@@ -468,6 +468,16 @@ update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 > `droidspaces check` 全绿不代表 Docker 能跑：它证明的是内核设施存在，不是
 > 每个使用这些设施的功能都可用。
 
+### 10.6 `/proc/<pid>/ns` 列表里没有 `pid`/`user`/`ipc`，也没有 `NSpid`
+
+内核以 `CONFIG_PID_NS=n`（或 `CONFIG_USER_NS=n` / `CONFIG_IPC_NS=n`）构建时，
+procfs 会把对应条目从 `ns_entries[]` 里编译掉，`fs/proc/array.c` 的
+`NSpid:`/`NStgid:` 也包在 `#ifdef CONFIG_PID_NS` 里。`droidspaces_core` 会发布
+真实的命名空间对象，并让这些缺失的符号链接可以按名字解析
+（`stat /proc/<pid>/ns/pid` 可用，沙箱能正常启动），但不修改内核镜像就无法
+把它们加进目录枚举，也无法恢复 `NSpid`。容器工具应按路径查找，不要依赖
+readdir 或 `NSpid`。
+
 ---
 
 ## 11. 重要提醒

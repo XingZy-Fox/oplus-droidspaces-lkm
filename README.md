@@ -519,6 +519,17 @@ Or start the daemon with `--iptables=false`.
 > A green `droidspaces check` does not mean Docker works: the check proves the
 > kernel facilities are present, not that every consumer of them works.
 
+### 10.6 `/proc/<pid>/ns` lacks `pid`/`user`/`ipc` in listings and `NSpid` is absent
+
+On kernels built with `CONFIG_PID_NS=n` (or `CONFIG_USER_NS=n` /
+`CONFIG_IPC_NS=n`), procfs compiles those entries out of its `ns_entries[]`
+table, and `fs/proc/array.c` guards the `NSpid:`/`NStgid:` lines with
+`#ifdef CONFIG_PID_NS`. `droidspaces_core` publishes real namespace objects and
+makes the missing symlinks resolvable by name (`stat /proc/<pid>/ns/pid` works,
+and sandboxes start), but it cannot add them to directory listings or restore
+`NSpid` without patching the kernel image. Container tooling must look the
+paths up instead of relying on readdir or `NSpid`.
+
 ---
 
 ## 11. Important notes
