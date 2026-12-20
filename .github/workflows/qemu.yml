@@ -244,7 +244,7 @@ jobs:
           for _f in "$GITHUB_WORKSPACE"/out/*.ko; do
             cp "$_f" "$GITHUB_WORKSPACE/qemu-out/vermagic-ref.ko"
           # The functional VM job reuses this core module instead of rebuilding.
-          cp "$GITHUB_WORKSPACE/out/droidspaces_core-$KMI.ko" "$GITHUB_WORKSPACE/qemu-out/" 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/out/droidspaces_core-${{ inputs.kmi }}.ko" "$GITHUB_WORKSPACE/qemu-out/" 2>/dev/null || true
             break
           done
 
