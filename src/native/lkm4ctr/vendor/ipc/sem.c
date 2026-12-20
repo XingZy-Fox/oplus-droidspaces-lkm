@@ -2654,6 +2654,7 @@ static bool vns_exit_sem_undo_list(struct ipc_namespace *ns,
 		spin_lock(&ulp->lock);
 		semid = un->semid;
 		spin_unlock(&ulp->lock);
+		pr_info("ESDBG iter semid=%d\n", semid);
 
 		/* exit_sem raced with IPC_RMID, nothing to do */
 		if (semid == -1) {
@@ -2662,13 +2663,16 @@ static bool vns_exit_sem_undo_list(struct ipc_namespace *ns,
 		}
 
 		sma = sem_obtain_object_check(ns, semid);
+		pr_info("ESDBG obtained err=%ld\n", IS_ERR(sma) ? PTR_ERR(sma) : 0L);
 		/* exit_sem raced with IPC_RMID, nothing to do */
 		if (IS_ERR(sma)) {
 			rcu_read_unlock();
 			continue;
 		}
 
+		pr_info("ESDBG lock \n");
 		sem_lock(sma, NULL, -1);
+		pr_info("ESDBG locked\n");
 		/* exit_sem raced with IPC_RMID, nothing to do */
 		if (!ipc_valid_object(&sma->sem_perm)) {
 			sem_unlock(sma, -1);
@@ -2724,8 +2728,10 @@ static bool vns_exit_sem_undo_list(struct ipc_namespace *ns,
 		rcu_read_unlock();
 		wake_up_q(&wake_q);
 
+		pr_info("ESDBG updated, freeing un\n");
 		kvfree_rcu(un, rcu);
 	}
+	pr_info("ESDBG loop done\n");
 	kfree(ulp);
 	return true;
 }
