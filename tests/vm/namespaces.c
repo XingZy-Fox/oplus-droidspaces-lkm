@@ -98,13 +98,22 @@ static int reboot_init(void *command)
 	_exit(1);
 }
 
+static void ns_link(const char *path, char *buf, size_t len)
+{
+	ssize_t n = readlink(path, buf, len - 1);
+	CHECK(n > 0);
+	buf[n] = 0;
+}
+
 int main(void)
 {
 	struct stat initial, isolated, restored;
+	char initial_link[64], restored_link[64];
 	int ipc_fd = open("/proc/self/ns/ipc", O_RDONLY | O_CLOEXEC);
 	int pid_fd = open("/proc/self/ns/pid", O_RDONLY | O_CLOEXEC);
 	CHECK(ipc_fd >= 0 && pid_fd >= 0);
 	CHECK(fstat(ipc_fd, &initial) == 0);
+	ns_link("/proc/self/ns/ipc", initial_link, sizeof(initial_link));
 	for (int i = 0; i < 8; i++) {
 		CHECK(unshare(CLONE_NEWIPC | CLONE_NEWPID) == 0);
 		CHECK(stat("/proc/self/ns/ipc", &isolated) == 0);
@@ -117,7 +126,13 @@ int main(void)
 		CHECK(setns(ipc_fd, CLONE_NEWIPC) == 0);
 		CHECK(setns(pid_fd, CLONE_NEWPID) == 0);
 		CHECK(stat("/proc/self/ns/ipc", &restored) == 0);
-		CHECK(restored.st_ino == initial.st_ino);
+		/*
+		 * Compare the namespace identity, not the inode number: the
+		 * procfs glue may drop and recreate the nsfs dentry, and a
+		 * recreated inode gets a new number for the same namespace.
+		 */
+		ns_link("/proc/self/ns/ipc", restored_link, sizeof(restored_link));
+		CHECK(strcmp(restored_link, initial_link) == 0);
 	}
 	void *stack = malloc(65536);
 	CHECK(stack != NULL);
