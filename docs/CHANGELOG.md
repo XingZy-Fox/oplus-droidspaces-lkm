@@ -99,6 +99,23 @@ documented there as well.
 - Docs: `docs/KMI-COVERAGE.md` now describes the one-binary-per-KMI plus fallback-table model, and both READMEs gained a `12.2 Source layout` section.
 - QEMU boot verified on all seven KMIs: every required module loads, hook targets resolve or degrade cleanly, and `ABI-SUMMARY` reports `mismatch=0`.
 
+### Refactor notes (2026-12-19)
+
+- Recurring issue classes: missing kernel exports (#2/#3/#4), a wrong KMI
+  generation (#1), CFI on runtime-resolved indirect calls, proc visibility
+  (#11) and netfilter gaps (#8).
+- The final topology is 3 modules: `droidspaces_core` (lkm4ctr, devtmpfs,
+  ip6nat, macvlan, pids/cpu, uart_guard), `vkms` and `mali_nsfix`.
+  Componentization inside core replaces further splitting.
+- A `.ko` loads as a whole, so "at least usable" only holds for missing
+  symbols when every non-GKI symbol is resolved at runtime and component init
+  cannot block the others. No topology protects against a panic.
+- Cross-KMI QEMU exposed CFI failures on runtime-resolved calls
+  (`vfs_kern_mount`, `register_filesystem`, `kallsyms_lookup_name`); every
+  such call needs `__nocfi`.
+- Runtime symbol resolution has three paths: a kallsyms walk, an install-time
+  `/proc/kallsyms` address, and a throw-away kprobe on the symbol.
+
 ## 0.1.30 - 2026-12-19
 
 ### Changed

@@ -77,6 +77,19 @@
 - 两份 README、安装器文案与 19 个 WebUI locale 文件中关于已移除显示路线页的残留；
   统一改为指向 `action.sh route` / `module/route`，并删除不再使用的 WebUI locale 键。
 
+### 重构记录（2026-12-19）
+
+- issue 里反复出现的类型：内核缺导出（#2/#3/#4）、KMI 代际装错（#1）、运行期解析
+  指针的 CFI 间接调用、proc visibility（#11）、网络栈差异（#8）。
+- 最终拓扑是 3 个模块：`droidspaces_core`（lkm4ctr、devtmpfs、ip6nat、macvlan、
+  pids/cpu、uart_guard）、`vkms`、`mali_nsfix`。core 内部组件化取代继续拆分。
+- `.ko` 是整体加载的，所以「至少可用」只对缺符号成立：所有非 GKI 符号都要运行期
+  解析，且组件 init 互不阻断。任何拓扑都挡不住 panic。
+- 跨 KMI 的 QEMU 暴露了运行期解析调用的 CFI 失败（`vfs_kern_mount`、
+  `register_filesystem`、`kallsyms_lookup_name`），这类调用必须标 `__nocfi`。
+- 运行期符号解析有三条路径：kallsyms 遍历、安装期 `/proc/kallsyms` 地址、
+  对目标符号下一次一次性 kprobe。
+
 ## v0.1.30
 
 ### 变更
