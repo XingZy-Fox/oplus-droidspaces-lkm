@@ -135,6 +135,14 @@ static long vendor_kernel_hook_unshare(const struct pt_regs *regs)
 
 #if !IS_ENABLED(CONFIG_SYSVIPC)
 	/*
+	 * Detach this task's undo list before leaving the IPC namespace: semid
+	 * values are namespace-relative, and exit_sem() after the switch spins
+	 * forever on an entry it cannot resolve in the new namespace. The
+	 * kernel does the same for setns() in commit_nsset().
+	 */
+	if (flags & CLONE_NEWIPC)
+		vns_exit_sem(current);
+	/*
 	 * The target kernel has no SysV IPC, so its unshare(CLONE_SYSVSEM)
 	 * does nothing. Detach the emulated undo list ourselves and keep the
 	 * flag away from the real unshare.
