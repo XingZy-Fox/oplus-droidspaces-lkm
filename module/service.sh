@@ -493,7 +493,6 @@ load_mod() {
 
 dlog "${M_LOG_LOADING}"
 # lkm4ctr 现在是 droidspaces_core 的组件（见下面的核心模块段）。
-# lkm4ctr-lite 仍是独立模块，只在 core 装不上时作为回退。
 # ---------------------------------------------------------------------------
 # droidspaces_core —— 仓库自有组件合并模块
 #   pids / cpu / uart_guard / devtmpfs / ip6nat / macvlan
@@ -539,23 +538,7 @@ fi
 [ -n "$_core_bl" ] && dlog "[INFO] droidspaces_core component_blacklist=$_core_bl"
 if ko_gate droidspaces_core ""; then
     _core_params="devtmpfs_probe=2${_core_bl:+ component_blacklist=$_core_bl}"
-    if ! load_mod droidspaces_core "$_core_params"; then
-        # 完整版 lkm4ctr 编在 core 里；core 整体装不上时退回 lite，
-        # 再带 component_blacklist=lkm4ctr 重试 core，至少保住 namespace/IPC。
-        if [ -f "$MODDIR/ko/lkm4ctr-lite-$KMI.ko" ]; then
-            dlog "$M_LITE_FALLBACK"
-            load_mod lkm4ctr-lite ""
-            if mod_loaded lkm4ctr-lite; then
-                dlog "$M_LITE_OK"
-                _add_bl lkm4ctr
-                load_mod droidspaces_core "devtmpfs_probe=2${_core_bl:+ component_blacklist=$_core_bl}"
-            else
-                dlog "$M_LITE_FAIL"
-            fi
-        else
-            dlog "$M_LITE_ABSENT"
-        fi
-    fi
+    load_mod droidspaces_core "$_core_params"
 fi
 # ---------------------------------------------------------------------------
 # 平台判定

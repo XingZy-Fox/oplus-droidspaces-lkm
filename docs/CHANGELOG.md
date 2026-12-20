@@ -59,6 +59,10 @@ documented there as well.
 
 ### Removed
 
+- `lkm4ctr-lite` and the `VNS_LITE` build variant. It was only tried when
+  `droidspaces_core` failed to load as a whole, which the component framework
+  already covers by degrading single components, and it was never exercised by
+  QEMU. The main all-KMI package is about 3.1 MiB without it.
 - The KernelSU WebUI (`module/webroot/`, including its 19 locales). Configuration
   is by files in the module directory now (`ko_switch`, `component_blacklist`,
   `route`, `enable_vkms`, ...), and `action.sh` stays as the diagnostics surface.

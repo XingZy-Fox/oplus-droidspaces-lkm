@@ -13,24 +13,9 @@
 
 ifneq ($(KERNELRELEASE),)
 
-# 两个变体，由 VNS_LITE 选：
-#   VNS_LITE=0（默认）  lkm4ctr.ko      带 vendored overlayfs
-#   VNS_LITE=1          lkm4ctr_lite.ko 不带 overlayfs，给裁剪了 VFS 导出表的
-#                                       厂商内核用（至少保住命名空间/IPC）
-#
-# 必须是两个独立的 KBUILD_MODNAME，不能只改文件名 —— 模块名来自
-# KBUILD_MODNAME，同名会导致第二次 insmod 报 EEXIST。
-ifeq ($(VNS_LITE),1)
-obj-$(CONFIG_LKM4CTR) += lkm4ctr_lite.o
-ifeq ($(CONFIG_LKM4CTR),)
-obj-m += lkm4ctr_lite.o
-endif
-ccflags-y += -DVNS_NO_OVERLAYFS
-else
 obj-$(CONFIG_LKM4CTR) += lkm4ctr.o
 ifeq ($(CONFIG_LKM4CTR),)
 obj-m += lkm4ctr.o
-endif
 endif
 
 LKM4CTR_BASE_OBJS := \
@@ -104,11 +89,7 @@ LKM4CTR_OVL_OBJS := \
 	fs/overlayfs/params.o \
 	fs/overlayfs/xattrs.o
 
-ifeq ($(VNS_LITE),1)
-lkm4ctr_lite-objs := $(LKM4CTR_BASE_OBJS)
-else
 lkm4ctr-objs := $(LKM4CTR_BASE_OBJS) $(LKM4CTR_OVL_OBJS)
-endif
 
 OBJECT_FILES_NON_STANDARD_kernel/pid_namespace.o := y
 

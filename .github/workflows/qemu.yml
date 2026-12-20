@@ -186,7 +186,7 @@ jobs:
           for f in "$GITHUB_WORKSPACE"/out/*.ko; do
             n=$(basename "$f")
             case "$n" in
-              *-lite-*|*symcheck*) continue ;;
+              *symcheck*) continue ;;
             esac
             case "$n" in
               droidspaces_core-*)  p=02 ;;

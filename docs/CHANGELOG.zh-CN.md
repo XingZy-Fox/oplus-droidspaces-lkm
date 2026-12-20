@@ -53,6 +53,8 @@
 
 ### 移除
 
+- `lkm4ctr-lite` 与 `VNS_LITE` 构建变体。它只在 `droidspaces_core` 整体加载失败时才尝试，
+  而组件框架本来就会让单个组件降级，且 QEMU 从未测试过它。去掉后全 KMI 主包约 3.1 MiB。
 - KernelSU WebUI（`module/webroot/`，含 19 个 locale）。配置改为直接编辑模块目录里的
   文件（`ko_switch`、`component_blacklist`、`route`、`enable_vkms` 等），
   `action.sh` 继续作为诊断入口。
