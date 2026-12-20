@@ -292,13 +292,7 @@ sh /data/adb/modules/droidspaces_lkm/action.sh doctor  # one-screen state
 
 | File | Android / kernel |
 |---|---|
-| `droidspaces-lkm-android12-5.10-arm64-<version>.zip` | Android 12 / 5.10 |
-| `droidspaces-lkm-android13-5.10-arm64-<version>.zip` | Android 13 / 5.10 |
-| `droidspaces-lkm-android13-5.15-arm64-<version>.zip` | Android 13 / 5.15 |
-| `droidspaces-lkm-android14-5.15-arm64-<version>.zip` | Android 14 / 5.15 |
-| `droidspaces-lkm-android14-6.1-arm64-<version>.zip` | Android 14 / 6.1 |
-| `droidspaces-lkm-android15-6.6-arm64-<version>.zip` | Android 15 / 6.6 |
-| `droidspaces-lkm-android16-6.12-arm64-<version>.zip` | Android 16 / 6.12 |
+| `droidspaces-lkm-arm64-<version>.zip` | Android 12 - 16 / 5.10, 5.15, 6.1, 6.6, 6.12 (7 KMIs) |
 
 `droidspaces-lkm-arm64-<version>.zip` is the combined package: it carries the build for all 7 KMIs and picks the right one at boot from the kernel release plus `ro.board.first_api_level`. It includes `vkms` too, but the installer skips it on non-Mali platforms (for example Qualcomm, whose Adreno has a native render node); on Mali you can still enable it with the `enable_vkms` file.
 
