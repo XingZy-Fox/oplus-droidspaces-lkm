@@ -965,11 +965,8 @@ static void commit_nsset(struct nsset *nsset)
 	 * memory -- surfacing later as an unrelated-looking, delayed slab/
 	 * heap-corruption panic, e.g. during `docker exec` into a container.
 	 */
-	if (flags & CLONE_NEWIPC) {
-		pr_info("SETNSDBG exit_sem begin\n");
+	if (flags & CLONE_NEWIPC)
 		exit_sem(me);
-		pr_info("SETNSDBG exit_sem end\n");
-	}
 
 #ifdef CONFIG_TIME_NS
 	if (flags & CLONE_NEWTIME)
@@ -977,9 +974,7 @@ static void commit_nsset(struct nsset *nsset)
 #endif
 
 	/* transfer ownership */
-	pr_info("SETNSDBG switch begin\n");
 	vns_switch_task_namespaces(me, nsset->nsproxy); /* [RENAME] */
-	pr_info("SETNSDBG switch end\n");
 	nsset->nsproxy = NULL;
 }
 
