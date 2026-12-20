@@ -54,10 +54,10 @@ it.
 **Two of the three load at boot,** subject to the platform conditions below;
 `vkms` is the exception and needs an explicit opt-in. `droidspaces_core` carries
 the supplementary components (`devtmpfs`, `ip6nat`, `macvlan`, `pids`,
-`cpu`, `uart_guard`) next to `lkm4ctr` in one module: each component initializes independently, and one
-that fails is skipped with a warning instead of taking the others down. To load
+`cpu`, `uart_guard`) next to `lkm4ctr` in one module: each component initializes
+independently, and one that fails is skipped with a warning instead of taking the others down. To load
 fewer than the defaults, use the **Modules tab in the WebUI** (writes
-`ko_switch`, see
+`ko_switch` and `component_blacklist`, see
 [section 1.2](#12-per-module-load-switches-ko_switch)) or, from a shell, drop a
 `disable_pids` / `disable_cpu` / `disable_uart_guard` / `disable_mali` file in
 the module directory, or write component names into `component_blacklist`. A
@@ -144,7 +144,8 @@ boot — without touching files by hand. Each module has three settings:
 - **Off** — never load this module, overriding the route and any legacy
   `enable_*` file.
 
-Apply writes `/data/adb/modules/droidspaces_lkm/ko_switch`, one `name=0|1` line
+Apply writes `/data/adb/modules/droidspaces_lkm/ko_switch` (module switches),
+one `name=0|1` line
 per explicitly-changed module (Default writes nothing):
 
 ```

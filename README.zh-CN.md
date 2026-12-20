@@ -47,9 +47,9 @@
 需在模块目录创建 `enable_vkms` 才装。
 
 **三个里有两个开机加载**（带平台条件，见下），`vkms` 是例外、需要显式开启。
-`droidspaces_core` 在 `lkm4ctr` 之外还装着补充组件（`devtmpfs`、`ip6nat`、`macvlan`、`pids`、`cpu`、`uart_guard`）
+`droidspaces_core` 把 `lkm4ctr` 与补充组件（`devtmpfs`、`ip6nat`、`macvlan`、`pids`、`cpu`、`uart_guard`）
 合并成一个模块：每个组件独立初始化，单个失败只记警告并跳过，不会拖垮其余组件。
-想少加载几个模块，用 WebUI 的**模块**页逐模块开关（写入 `ko_switch`，见
+想少加载几个模块，用 WebUI 的**模块**页逐模块开关（写入 `ko_switch` 与 `component_blacklist`，见
 1.2 节）；或在模块目录放 `disable_pids` / `disable_cpu` /
 `disable_uart_guard` / `disable_mali` 文件，或把组件名写进 `component_blacklist`；
 放 `mali_nsfix_dryrun` 则以不挂钩的干跑模式（`nshf_activate=0`）加载 mali_nsfix，用于预检。
@@ -118,7 +118,7 @@ WebUI 的**模块**页可以逐个 `.ko` 选择开机是否加载，无需手动
 - **开** —— 强制加载该模块，覆盖路线（例如在 `anland6` 下加载 `vkms`，或在 `desktop5` 下加载 `mali_nsfix`）。
 - **关** —— 永不加载该模块，覆盖路线以及任何旧的 `enable_*` 文件。
 
-应用后写入 `/data/adb/modules/droidspaces_lkm/ko_switch`，每个显式改动的模块一行
+应用后写入 `/data/adb/modules/droidspaces_lkm/ko_switch`（模块开关），每个显式改动的模块一行
 `name=0|1`（选「默认」的不落盘）：
 
 ```
