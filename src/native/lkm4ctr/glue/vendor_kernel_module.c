@@ -457,7 +457,7 @@ int vendor_kernel_init(void)
 	 * vendor_kernel_init() unconditionally succeeds.
 	 */
 	vns_nsproxy_stop_abort();
-	vns_mqueue_dev_ensure();
+	droid_mqueue_dev_ensure();
 
 	/* Open user-namespace creation only after every required hook is live. */
 	vns_user_ns_stop_abort();
@@ -536,7 +536,7 @@ static int __vendor_kernel_exit(bool module_exit)
 
 	was_quiescing = shadow_hook_is_quiescing();
 	shadow_hook_quiesce(true);
-	vns_mqueue_dev_cancel();
+	droid_mqueue_dev_cancel();
 	while (!module_exit && shadow_hook_inflight_count() > 0 &&
 	       waited_ms < 30000) {
 		msleep(10);
@@ -546,7 +546,7 @@ static int __vendor_kernel_exit(bool module_exit)
 		LKM4CTR_WARN("vendor_kernel",
 			     "refusing stop with %d in-flight hook call(s)",
 			     shadow_hook_inflight_count());
-		vns_mqueue_dev_ensure();
+		droid_mqueue_dev_ensure();
 		if (!was_quiescing)
 			shadow_hook_quiesce(false);
 		vns_nsfs_lifecycle_abort_exit();
@@ -558,7 +558,7 @@ static int __vendor_kernel_exit(bool module_exit)
 	err = vns_procfs_compat_prepare_exit();
 	if (err) {
 		if (!module_exit) {
-			vns_mqueue_dev_ensure();
+			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
 			vns_nsfs_lifecycle_abort_exit();
@@ -574,7 +574,7 @@ static int __vendor_kernel_exit(bool module_exit)
 	err = vns_nsfs_lifecycle_prepare_exit();
 	if (err) {
 		if (!module_exit) {
-			vns_mqueue_dev_ensure();
+			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
 			vns_nsfs_lifecycle_abort_exit();
@@ -596,7 +596,7 @@ static int __vendor_kernel_exit(bool module_exit)
 			     module_exit ? "module exit continuing" :
 			     "refusing stop", err);
 		if (!module_exit) {
-			vns_mqueue_dev_ensure();
+			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
 			vns_nsfs_lifecycle_abort_exit();
@@ -613,7 +613,7 @@ static int __vendor_kernel_exit(bool module_exit)
 			     module_exit ? "module exit continuing" :
 			     "refusing stop", err);
 		if (!module_exit) {
-			vns_mqueue_dev_ensure();
+			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
 			vns_nsfs_lifecycle_abort_exit();
@@ -626,7 +626,7 @@ static int __vendor_kernel_exit(bool module_exit)
 	err = vns_procfs_compat_detach_init_pidns_ops();
 	if (err) {
 		if (!module_exit) {
-			vns_mqueue_dev_ensure();
+			droid_mqueue_dev_ensure();
 			if (!was_quiescing)
 				shadow_hook_quiesce(false);
 			vns_nsfs_lifecycle_abort_exit();

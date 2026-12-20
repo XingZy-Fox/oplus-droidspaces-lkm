@@ -682,7 +682,7 @@ static shadow_unregister_ftrace_function_t shadow_unregister_ftrace_function_fn;
  * single-threaded module init/exit sequencer (never concurrently), so no
  * extra locking is needed here -- same assumption already relied upon by
  * every other shadow_hook_resolve()-based lazy resolution in this codebase
- * (e.g. vendor_kernel_ipc_mount.c's vns_mqueue_dev_ensure()).
+ * (e.g. vendor_kernel_ipc_mount.c's droid_mqueue_dev_ensure()).
  */
 static bool shadow_hook_ftrace_api_ready(void)
 {

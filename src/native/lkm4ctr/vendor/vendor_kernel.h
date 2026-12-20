@@ -695,8 +695,8 @@ int vns_mqueue_fs_init(void);
 int vns_mqueue_public_fs_registered(void);
 int vns_mqueue_fs_prepare_exit(void);
 void vns_mqueue_fs_exit(void);
-void vns_mqueue_dev_ensure(void);
-void vns_mqueue_dev_cancel(void);
+void droid_mqueue_dev_ensure(void);
+void droid_mqueue_dev_cancel(void);
 long vns_mq_open(const char __user *u_name, int oflag, umode_t mode,
 		struct mq_attr __user *u_attr);
 long vns_mq_unlink(const char __user *u_name);

@@ -133,7 +133,7 @@ int vns_ipc_default_init(void)
 	vns_default_ipc_ns.ns.ops = &vns_ipcns_operations;
 
 	/*
-	 * The proactive /dev/mqueue mount (vns_mqueue_dev_ensure(), see
+	 * The proactive /dev/mqueue mount (droid_mqueue_dev_ensure(), see
 	 * glue/vendor_kernel_ipc_mount.c) is deliberately NOT performed here
 	 * anymore: it is now vendor_kernel_init()'s own responsibility, done
 	 * only once every other step that could still fail has already
@@ -146,7 +146,7 @@ fail_ipc_sysctls:
 	vns_retire_ipc_sysctls(&vns_default_ipc_ns);
 fail_mqueue:
 	/*
-	 * vns_mqueue_dev_ensure() (line above, on the success path) has not
+	 * droid_mqueue_dev_ensure() (line above, on the success path) has not
 	 * run yet on any path that reaches these labels, so there is no
 	 * proactively-mounted /dev/mqueue whose teardown could still be
 	 * pending -- always safe to destroy the cache here.
@@ -157,7 +157,7 @@ fail_mqueue:
 
 void vns_ipc_default_exit(void)
 {
-	vns_mqueue_dev_cancel();
+	droid_mqueue_dev_cancel();
 	vns_sem_exit_ns(&vns_default_ipc_ns);
 	vns_msg_exit_ns(&vns_default_ipc_ns);
 	vns_shm_exit_ns(&vns_default_ipc_ns);
