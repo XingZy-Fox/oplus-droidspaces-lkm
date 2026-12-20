@@ -294,7 +294,7 @@ sh /data/adb/modules/droidspaces_lkm/action.sh doctor  # one-screen state
 |---|---|
 | `droidspaces-lkm-arm64-<version>.zip` | Android 12 - 16 / 5.10, 5.15, 6.1, 6.6, 6.12 (7 KMIs) |
 
-`droidspaces-lkm-arm64-<version>.zip` is the combined package: it carries the build for all 7 KMIs and picks the right one at boot from the kernel release plus `ro.board.first_api_level`. It includes `vkms` too, but the installer skips it on non-Mali platforms (for example Qualcomm, whose Adreno has a native render node); on Mali you can still enable it with the `enable_vkms` file. Release assets also
+`droidspaces-lkm-arm64-<version>.zip` is the combined package: it carries the build for all 7 KMIs and picks the right one at boot from the kernel release plus `ro.board.first_api_level`. It includes `vkms` too, but the installer skips it on non-Mali platforms (for example Qualcomm, whose Adreno has a native render node); on Mali you can still enable it with the `enable_vkms` file. After install only the device KMI is kept under `ko/`. Release assets also
 include one all-KMI zip per module (`droidspaces_core`, `mali_nsfix`, `vkms`) for
 manual `insmod` use without KernelSU.
 

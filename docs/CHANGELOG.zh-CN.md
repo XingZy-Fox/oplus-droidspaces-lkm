@@ -37,6 +37,7 @@
 
 ### 变更
 
+- 安装器把 `ko/` 裁剪到设备对应的 KMI，全 KMI 包安装后只留一份。
 - release 只发布主合并包（外加 GPL 源码快照），每模块 zip 只留在 Actions artifact。
 - 发布产物在主包之外，再给每个模块一个全 KMI zip（`droidspaces_core`、
   `mali_nsfix`、`vkms`）。

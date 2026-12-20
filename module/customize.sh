@@ -199,6 +199,16 @@ command -v dsl_detect_kmi >/dev/null 2>&1 && INSTALL_KMI=$(KREL="$KREL" dsl_dete
 ui_print "- $(msg "$M_LKM_KMI" "${INSTALL_KMI:-unknown}")"
 
 if [ -n "$INSTALL_KMI" ] && [ -d "$MODPATH/ko" ]; then
+    # The package ships every KMI; keep only this device's binaries and symbol
+    # list so the installed module is small and unambiguous.
+    for _f in "$MODPATH"/ko/*; do
+        [ -f "$_f" ] || continue
+        case "$(basename "$_f")" in
+            *-"$INSTALL_KMI".ko|symcheck-"$INSTALL_KMI".txt) ;;
+            *) rm -f "$_f" ;;
+        esac
+    done
+
     LKM_DIR="$MODPATH/lkm"
     rm -rf "$LKM_DIR"
     mkdir -p "$LKM_DIR"

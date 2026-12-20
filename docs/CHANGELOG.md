@@ -40,6 +40,7 @@ documented there as well.
 
 ### Changed
 
+- The installer prunes `ko/` to the device KMI, so an all-KMI package leaves only one set installed.
 - A release publishes only the main all-KMI package (plus the GPL source
   snapshot); the per-module zips stay in the Actions artifact.
 - Release assets include one all-KMI zip per module (`droidspaces_core`,
