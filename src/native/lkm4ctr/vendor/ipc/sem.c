@@ -943,6 +943,9 @@ static int perform_atomic_semop(struct sem_array *sma, struct sem_queue *q)
 		if (sop->sem_flg & SEM_UNDO) {
 			int undo = un->semadj[sop->sem_num] - sem_op;
 
+			pr_info("SEMDBG do_smart semid=%d num=%d semval=%d adj %d -> %d op=%d\n",
+				sma->sem_perm.id, sop->sem_num, curr->semval,
+				un->semadj[sop->sem_num], undo, sem_op);
 			un->semadj[sop->sem_num] = undo;
 		}
 		curr->semval += sem_op;
@@ -2694,9 +2697,13 @@ static bool vns_exit_sem_undo_list(struct ipc_namespace *ns,
 		spin_unlock(&ulp->lock);
 
 		/* perform adjustments registered in un */
+		pr_info("SEMDBG exit semid=%d ulp=%px refcnt=%d nsems=%d\n",
+			semid, ulp, refcount_read(&ulp->refcnt), sma->sem_nsems);
 		for (i = 0; i < sma->sem_nsems; i++) {
 			struct sem *semaphore = &sma->sems[i];
 			if (un->semadj[i]) {
+				pr_info("SEMDBG apply i=%d semval=%d adj=%d\n",
+					i, semaphore->semval, un->semadj[i]);
 				semaphore->semval += un->semadj[i];
 				/*
 				 * Range checks of the new semaphore value,
