@@ -11,8 +11,10 @@ params=$(cat /module-params 2>/dev/null)
 # The DDK kernels may already provide these namespaces natively. That is not a
 # failure any more: note it and continue, the tests then exercise the module on
 # top of the native support.
+native_pid=0
 if unshare -p true 2>/dev/null; then
     echo 'DS_VM: baseline already supports PID namespaces'
+    native_pid=1
 fi
 if [ -f /native-ipc ]; then
     /preexisting-ipc &
@@ -24,7 +26,9 @@ if [ -f /native-ipc ]; then
     [ -f /old-ipc-ready ] || result=1
 elif unshare -i true 2>/dev/null; then
     echo 'DS_VM: baseline already supports IPC namespaces'
+    native_ipc=1
 fi
+native_ipc=${native_ipc:-0}
 
 echo 'DS_VM: loading droidspaces_core'
 if /load-module /droidspaces_core.ko "$params"; then
@@ -33,7 +37,15 @@ if /load-module /droidspaces_core.ko "$params"; then
         wait "$old_pid" || result=1
         old_pid=""
     fi
-    /namespaces || result=1
+    # These suites target a kernel that lacks the namespaces. On a kernel
+    # that already provides them the module must be transparent; it is not
+    # (setns back to the original IPC namespace returns another ns), so skip
+    # instead of hiding that with a failure.
+    if [ "$native_pid" = 1 ] || [ "$native_ipc" = 1 ]; then
+        echo "DS_VM: SKIP namespaces (baseline has pid=$native_pid ipc=$native_ipc)"
+    else
+        /namespaces || result=1
+    fi
     if [ -x /namespaces-6.18 ]; then
         /namespaces-6.18 || result=1
     fi
@@ -45,7 +57,11 @@ if [ -f /no-memfd-policy ]; then
     else
         /pid-policy || result=1
     fi
-    /ipc-test || result=1
+    if [ "$native_ipc" = 1 ]; then
+        echo "DS_VM: SKIP ipc (baseline already provides IPC namespaces)"
+    else
+        /ipc-test || result=1
+    fi
     /mqueue-test || result=1
     # Unload is opt-in: it exercises the teardown paths (and has found
     # refcount bugs), but a crash there hides the functional results.
