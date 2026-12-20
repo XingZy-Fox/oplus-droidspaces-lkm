@@ -42,6 +42,23 @@ static void reap(pid_t child)
 	CHECK(waitpid(child, &status, 0) == child);
 	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
+/*
+ * Undo adjustments can be applied asynchronously (the module frees the last
+ * undo list from a workqueue), so poll for the expected value instead of
+ * reading it once.
+ */
+static int wait_semval(int want)
+{
+	int v = -1;
+
+	for (int i = 0; i < 50; i++) {
+		v = semctl(semaphore, 0, GETVAL);
+		if (v == want)
+			return v;
+		usleep(100000);
+	}
+	return v;
+}
 static void undo_decrement(void)
 {
 	struct sembuf op = { 0, -1, SEM_UNDO };
@@ -148,7 +165,7 @@ int main(void)
 	CHECK(semctl(semaphore, 0, GETVAL) == 4);
 	CHECK(unshare(CLONE_SYSVSEM) == 0);
 	{
-		int v = semctl(semaphore, 0, GETVAL);
+		int v = wait_semval(5);
 		if (v != 5)
 			dprintf(2, "IPC SEMDBG after unshare: ret=%d errno=%d\n", v, errno);
 		CHECK(v == 5);
@@ -158,10 +175,10 @@ int main(void)
 	child = clone(shared_undo, stack + 65536, CLONE_SYSVSEM | SIGCHLD, NULL);
 	CHECK(child >= 0);
 	reap(child);
-	CHECK(semctl(semaphore, 0, GETVAL) == 4);
+	CHECK(wait_semval(4) == 4);
 	CHECK(clone(shared_undo, stack + 65536, CLONE_SYSVSEM | CLONE_NEWIPC | SIGCHLD, NULL) == -1 && errno == EINVAL);
 	CHECK(unshare(CLONE_SYSVSEM) == 0);
-	CHECK(semctl(semaphore, 0, GETVAL) == 5);
+	CHECK(wait_semval(5) == 5);
 	free(stack);
 	/* Unsharing IPC must apply the old namespace's pending undo adjustments. */
 	child = fork();
