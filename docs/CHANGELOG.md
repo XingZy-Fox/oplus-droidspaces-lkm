@@ -51,6 +51,11 @@ documented there as well.
   directly instead of resolving them through `__symbol_get()`. Vendor kernels
   such as Qualcomm 6.1.138 do not export `__symbol_get` / `__symbol_put`, so
   `droidspaces_core` failed to load on them with `Unknown symbol __symbol_get`.
+- `src/native/lkm4ctr/`: `unshare(CLONE_NEWUSER)` and clone with
+  `CLONE_NEWUSER` now move the task's `RLIMIT_NPROC` charge onto the ucounts of
+  the new vendored user namespace. A later exec used to repoint the
+  credentials at a zero-count entry, so `release_task()` underflowed it and
+  the kernel warned at `kernel/ucount.c` `dec_rlimit_ucounts`.
 
 ### Changed
 

@@ -47,6 +47,10 @@
   不再通过 `__symbol_get()` 解析。高通 6.1.138 等厂商内核不导出
   `__symbol_get` / `__symbol_put`，导致 `droidspaces_core` 加载时报
   `Unknown symbol __symbol_get`。
+- `src/native/lkm4ctr/`：`unshare(CLONE_NEWUSER)` 与带 `CLONE_NEWUSER` 的
+  clone 现在会把任务的 `RLIMIT_NPROC` 计数转移到新 vendored user namespace
+  对应的 ucounts 上。之前随后的 exec 会把凭证指到一个计数为 0 的表项，
+  进程回收时 `dec_rlimit_ucounts` 下溢，内核在 `kernel/ucount.c` 报警。
 
 ### 变更
 
