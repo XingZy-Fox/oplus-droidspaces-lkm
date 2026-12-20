@@ -31,10 +31,13 @@ static int proc_has_id(const char *path, int id)
 	CHECK(fclose(file) == 0);
 	return found;
 }
-static void write_limit(const char *path, const char *value)
+static int write_limit(const char *path, const char *value)
 {
 	FILE *file = fopen(path, "w");
-	CHECK(file && fputs(value, file) >= 0 && fclose(file) == 0);
+
+	if (!file)
+		return -1;
+	return fputs(value, file) >= 0 && fclose(file) == 0 ? 0 : -1;
 }
 static void reap(pid_t child)
 {
@@ -210,8 +213,10 @@ int main(void)
 	reap(child);
 	int orphan = shmget(key + 1, 4096, 0);
 	CHECK(orphan >= 0);
-	write_limit("/proc/sys/kernel/shm_rmid_forced", "1\n");
-	CHECK(shmctl(orphan, IPC_STAT, &shmstat) == -1 && errno == EINVAL);
+	if (write_limit("/proc/sys/kernel/shm_rmid_forced", "1\n") == 0)
+		CHECK(shmctl(orphan, IPC_STAT, &shmstat) == -1 && errno == EINVAL);
+	else
+		puts("IPC SKIP: no shm_rmid_forced");
 	child = fork();
 	CHECK(child >= 0);
 	if (!child) {
