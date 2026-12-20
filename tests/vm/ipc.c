@@ -186,13 +186,20 @@ int main(void)
 	child = fork();
 	CHECK(child >= 0);
 	if (!child) {
+		puts("IPC A1 child");
 		undo_decrement();
+		puts("IPC A2 after semop");
 		CHECK(unshare(CLONE_NEWIPC) == 0);
+		puts("IPC A3 after unshare");
 		CHECK(setns(own_ns, CLONE_NEWIPC) == 0);
+		puts("IPC A4 after setns");
 		CHECK(semctl(semaphore, 0, GETVAL) == 5);
+		puts("IPC A5 semval ok");
 		_exit(0);
 	}
+	puts("IPC A0 parent waits");
 	reap(child);
+	puts("IPC A6 child reaped");
 	puts("IPC STEP B");
 	child = fork();
 	CHECK(child >= 0);
