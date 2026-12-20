@@ -46,50 +46,68 @@ if [ -f "$SNAP" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# pstore scene: if the last boot was a KERNEL CRASH (not a hang), console-ramoops
-# has content
+# pstore scene: keep one copy of the LAST REAL kernel crash, if any
+#
+# Many vendor kernels (MTK/OPLUS among them) write the console into ramoops on
+# every normal reboot too, so "console-ramoops is non-empty" does NOT mean the
+# last boot crashed - the record often just ends with
+# "reboot: Restarting system". Only copy when the record carries a panic
+# marker.
 #
 # Division of labour with the breadcrumb below:
 #   breadcrumb -> hang (no panic), the module name is still in "loading"
 #   pstore     -> real panic (BUG/Oops/panic_on_oops), dumped by the kernel
 #
+# Keep exactly two files, panic-latest.txt and panic-prev.txt, and rotate only
+# when the content changed: ramoops is never cleared by reading it, so without
+# the content check every boot would add an identical copy.
+#
 # Why capture it automatically: issue #1 (5.10.269-gki) reported endless
 # reboots and we asked for "cat /sys/fs/pstore/console-ramoops", but it never
 # arrived - most users either reboot immediately and lose ramoops, or cannot
-# boot at all. Do it here: if this boot can read it, the previous boot crashed;
-# copy it to the state dir and sync.
+# boot at all.
 #
 # Never clear pstore: it belongs to the system and ramoops rotates on its own.
 # ---------------------------------------------------------------------------
 _ps=/sys/fs/pstore
-if [ -d "$_ps" ]; then
-    _n=0
-    for _f in "$_ps"/console-ramoops* "$_ps"/dmesg-ramoops*; do
-        [ -f "$_f" ] && [ -s "$_f" ] && _n=$((_n + 1))
-    done
-    if [ "$_n" -gt 0 ]; then
-        _out="$STATE_DIR/pstore-$(date '+%Y%m%d-%H%M%S').txt"
-        {
-            printf '%s\n' "$M_PSTORE_HEAD"
-            printf '%s\n' "$(msg "$M_PSTORE_KERNEL" "$(uname -r)")"
-            printf '%s\n\n' "$M_PSTORE_NOTE"
-            for _f in "$_ps"/console-ramoops* "$_ps"/dmesg-ramoops*; do
-                [ -f "$_f" ] || continue
-                [ -s "$_f" ] || continue
-                printf -- '--- %s ---\n' "$(basename "$_f")"
-                cat "$_f"
-                printf '\n'
-            done
-        } > "$_out" 2>/dev/null
-        sync
-        plog "$(msg "$M_PSTORE_SAVED" "$_out")"
-        plog "$M_PSTORE_ATTACH"
-        # Keep only the last 3, so the state dir does not grow forever
-        ls -1t "$STATE_DIR"/pstore-*.txt 2>/dev/null | tail -n +4 | while read -r _old; do
-            rm -f "$_old" 2>/dev/null
+_ps_marker='Kernel panic|Oops:|BUG: |Unable to handle kernel|Internal error|hung task|soft lockup|RCU stall'
+_ps_crash=0
+for _f in "$_ps"/console-ramoops* "$_ps"/dmesg-ramoops*; do
+    [ -f "$_f" ] && [ -s "$_f" ] || continue
+    if grep -qE "$_ps_marker" "$_f" 2>/dev/null; then
+        _ps_crash=1
+    fi
+done
+if [ "$_ps_crash" = 1 ]; then
+    _tmp="$STATE_DIR/.pstore.tmp"
+    {
+        printf '%s\n' "$M_PSTORE_HEAD"
+        printf '%s\n' "$(msg "$M_PSTORE_KERNEL" "$(uname -r)")"
+        printf '%s\n\n' "$M_PSTORE_NOTE"
+        for _f in "$_ps"/console-ramoops* "$_ps"/dmesg-ramoops*; do
+            [ -f "$_f" ] || continue
+            [ -s "$_f" ] || continue
+            printf -- '--- %s ---\n' "$(basename "$_f")"
+            cat "$_f"
+            printf '\n'
         done
+    } > "$_tmp" 2>/dev/null
+    if [ -s "$_tmp" ] && ! cmp -s "$_tmp" "$STATE_DIR/panic-latest.txt"; then
+        mv -f "$STATE_DIR/panic-latest.txt" "$STATE_DIR/panic-prev.txt" 2>/dev/null
+        mv -f "$_tmp" "$STATE_DIR/panic-latest.txt" 2>/dev/null
+        sync
+        plog "$(msg "$M_PSTORE_SAVED" "$STATE_DIR/panic-latest.txt")"
+        plog "$M_PSTORE_ATTACH"
+    else
+        rm -f "$_tmp" 2>/dev/null
     fi
 fi
+# Old timestamped copies: a normal reboot left no panic marker, drop those.
+# A record that really contains a crash is kept.
+for _old in "$STATE_DIR"/pstore-*.txt; do
+    [ -f "$_old" ] || continue
+    grep -qE "$_ps_marker" "$_old" 2>/dev/null || rm -f "$_old" 2>/dev/null
+done
 
 # ---------------------------------------------------------------------------
 # Breadcrumb: did the last boot die while insmod'ing a module?

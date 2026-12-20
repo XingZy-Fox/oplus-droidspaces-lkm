@@ -748,7 +748,12 @@ snapshot_once() {
             | awk '{printf "   %-16s ref=%-4s size=%s\n", $1, $3, $2}'
         printf -- '%s\n' "$(msg "$M_DOC_R128" "$([ -e /dev/dri/renderD128 ] && msg "$M_DOC_YES" || msg "$M_DOC_NO")")"
         printf -- '%s\n' "$M_DOC_DMESG"
-        dmesg 2>/dev/null | tail -40
+        # The vendor watchdog dumps every CPU on one kick (MTK prints
+        # [wdk-c] / wdt_dump_cntcv) and it is not our crash; it would push the
+        # useful lines out of this 40-line tail. Drop it and the heartbeat.
+        dmesg 2>/dev/null \
+            | grep -vE '\[wdk-[ck]\]|wdt_dump_cntcv|panic_logger: periodic' \
+            | tail -40
 
         #
         # Our own log goes in separately: the dmesg tail is easily flooded by charging/Bluetooth/CCCI spam,

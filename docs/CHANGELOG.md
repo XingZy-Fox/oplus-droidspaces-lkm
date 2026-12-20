@@ -38,6 +38,16 @@ documented there as well.
   `core_main.c`. `vkms` and `mali_nsfix` remain separate modules (P7 step 3).
 - `qemu.yml` gates for the ABI summary line, the kprobe data resolution (`KPROBE-DATA`) and the instruction-decoding fallback.
 
+### Fixed
+
+- `module/post-fs-data.sh`: a pstore record is only saved when it carries a
+  panic marker. Vendor kernels write the console into ramoops on normal
+  reboots too, so every boot used to produce a fake "previous boot crashed"
+  report plus another 262 KB copy; the copies now rotate as
+  `panic-latest.txt` / `panic-prev.txt` and unchanged content is dropped.
+- `module/service.sh`: the hang snapshot filters vendor watchdog spam
+  (`[wdk-c]`, `wdt_dump_cntcv`) before taking the dmesg tail.
+
 ### Changed
 
 - The installer prunes `ko/` to the device KMI, so an all-KMI package leaves only one set installed.

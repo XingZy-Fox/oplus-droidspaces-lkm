@@ -35,6 +35,15 @@
   组件，共用一份在 `core_main.c` 初始化的 `hk` 引擎。`vkms`、`mali_nsfix`
   仍为独立模块（P7 第 3 步）。
 
+### 修复
+
+- `module/post-fs-data.sh`：只有带 panic 标记的 pstore 记录才保存。厂商内核在普通
+  重启时也会把 console 写进 ramoops，之前每次开机都会误报「上次启动是内核崩溃退出」
+  并多存一份 262 KB 文件；现在按内容去重，只保留 `panic-latest.txt` /
+  `panic-prev.txt`。
+- `module/service.sh`：卡死快照在取 dmesg 尾部前过滤厂商 watchdog 刷屏
+  （`[wdk-c]`、`wdt_dump_cntcv`）。
+
 ### 变更
 
 - 安装器把 `ko/` 裁剪到设备对应的 KMI，全 KMI 包安装后只留一份。

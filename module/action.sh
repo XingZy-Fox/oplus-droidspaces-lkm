@@ -70,6 +70,11 @@ echo "${M_SNAPSHOT}: ${snap_age:-$M_NONE} bytes"
 if [ -f "$STATE_DIR/crash-module.txt" ]; then
     echo "${M_LASTCRASH}: $(cat "$STATE_DIR/crash-module.txt" 2>/dev/null) ${M_LASTCRASH_HINT}"
 fi
+for _p in "$STATE_DIR/panic-latest.txt" "$STATE_DIR/panic-prev.txt"; do
+    if [ -f "$_p" ]; then
+        echo "${M_PANIC_LOG}: $_p ($(wc -c < "$_p" 2>/dev/null || echo 0) bytes)"
+    fi
+done
 if [ -f "$STATE_DIR/blacklist" ]; then
     echo "${M_BLACKLIST}: $(tr '\n' ' ' < "$STATE_DIR/blacklist" 2>/dev/null)"
 fi

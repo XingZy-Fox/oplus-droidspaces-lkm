@@ -40,7 +40,7 @@ module/
 ├── route              显示路线：auto | anland6 | desktop5（安装期写入）
 ├── customize.sh       安装期：架构/KMI 校验，只保留设备对应 KMI
 ├── service.sh         late_start：按 route 与 ko_switch 决定加载哪些 .ko
-├── post-fs-data.sh    开机循环保护 + pstore 现场捕获
+├── post-fs-data.sh    开机循环保护 + 仅崩溃时的 pstore 现场捕获
 ├── boot-completed.sh  真正开机成功后才清零计数器
 ├── uninstall.sh       清理；刻意不 rmmod
 ├── action.sh          「操作」按钮；另有 route / doctor 子命令

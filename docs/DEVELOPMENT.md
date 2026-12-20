@@ -43,7 +43,7 @@ module/
 ├── route              display route: auto | anland6 | desktop5 (written at install)
 ├── customize.sh       install-time: arch/KMI checks, keeps only the device KMI
 ├── service.sh         late_start: insmod the per-KMI .ko files by route + ko_switch
-├── post-fs-data.sh    boot-loop guard + pstore capture
+├── post-fs-data.sh    boot-loop guard + crash-only pstore capture
 ├── boot-completed.sh  clears the boot counter only after a real successful boot
 ├── uninstall.sh       cleans up; deliberately does not rmmod
 ├── action.sh          Action button; `route` and `doctor` subcommands
