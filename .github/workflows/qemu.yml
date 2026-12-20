@@ -282,7 +282,7 @@ jobs:
 
   boot:
     name: Boot under QEMU (${{ matrix.kmi }})
-    needs: build-image
+    needs: [prepare, build-image]
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
@@ -431,7 +431,7 @@ jobs:
   # ---------------------------------------------------------------------------
   vm-tests:
     name: Functional VM tests (${{ matrix.kmi }})
-    needs: build-image
+    needs: [prepare, build-image]
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
