@@ -224,7 +224,7 @@ _hl() {
     awk '/^```/{f=!f; next} !f && /^#+ /{print length($1)}' "$1" | tr '
 ' ' '
 }
-for _pair in "README.md README.zh-CN.md"              "docs/ANLAND-DEPLOY.md docs/ANLAND-DEPLOY.zh-CN.md"              "docs/KMI-COVERAGE.md docs/KMI-COVERAGE.zh-CN.md"              "docs/QUALCOMM-ANLAND.md docs/QUALCOMM-ANLAND.zh-CN.md"              "docs/REFACTOR-2026-12-19.md docs/REFACTOR-2026-12-19.zh-CN.md"; do
+for _pair in "README.md README.zh-CN.md"              "docs/ANLAND-DEPLOY.md docs/ANLAND-DEPLOY.zh-CN.md"              "docs/KMI-COVERAGE.md docs/KMI-COVERAGE.zh-CN.md"              "docs/QUALCOMM-ANLAND.md docs/QUALCOMM-ANLAND.zh-CN.md"              "docs/TECHNICAL-NOTES.md docs/TECHNICAL-NOTES.zh-CN.md"              "docs/DEVELOPMENT.md docs/DEVELOPMENT.zh-CN.md"; do
     set -- $_pair
     [ -f "$1" ] && [ -f "$2" ] || continue
     [ "$(_hl "$1")" = "$(_hl "$2")" ]         || die "标题结构不一致 / heading structure differs: $1 vs $2"
