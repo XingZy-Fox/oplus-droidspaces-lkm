@@ -37,6 +37,7 @@
 
 ### 变更
 
+- release 只发布主合并包（外加 GPL 源码快照），每模块 zip 只留在 Actions artifact。
 - 发布产物在主包之外，再给每个模块一个全 KMI zip（`droidspaces_core`、
   `mali_nsfix`、`vkms`）。
 - 恢复到单个包：`vkms` 与其余模块一起打包，安装时在非 Mali 平台（如高通）跳过；

@@ -107,7 +107,7 @@ jobs:
             --title "$TAG" \
             --prerelease \
             --notes-file notes.md \
-            dist/*.zip dist/source-*.tar.gz
+            dist/droidspaces-lkm-arm64*.zip dist/source-*.tar.gz
 
   # ---------------------------------------------------------------------------
   # 发布后同步 update.json 与 docs/CHANGELOG-latest.md

@@ -15,7 +15,7 @@
 
 | 文档 | 内容 |
 |------|------|
-| [Releases](../../releases/latest) | 预览版下载：合并包 + 可选 vkms 附加包 + 源码快照 |
+| [Releases](../../releases/latest) | 预览版下载：全 KMI 合并包 + 源码快照 |
 | [KMI 覆盖矩阵](docs/KMI-COVERAGE.zh-CN.md) | 每个 KMI 的构建矩阵与构建陷阱 |
 | [桌面与 Anland 部署指南](docs/ANLAND-DEPLOY.zh-CN.md) | Wayland 桌面部署、失败对照表、容器 tmpfs 限制 |
 | [Mali 命名空间修复](src/mali_nsfix/README.zh-CN.md) | 机制、实测数据、干跑诊断 |

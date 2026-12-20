@@ -40,6 +40,8 @@ documented there as well.
 
 ### Changed
 
+- A release publishes only the main all-KMI package (plus the GPL source
+  snapshot); the per-module zips stay in the Actions artifact.
 - Release assets include one all-KMI zip per module (`droidspaces_core`,
   `mali_nsfix`, `vkms`) next to the main package.
 - One package again: `vkms` is bundled with the rest and the installer skips it

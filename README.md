@@ -17,7 +17,7 @@
 
 | Document | What it covers |
 |----------|----------------|
-| [Releases](../../releases/latest) | pre-release downloads: combined package + optional vkms add-on + source snapshot |
+| [Releases](../../releases/latest) | pre-release downloads: the all-KMI package + source snapshot |
 | [KMI coverage](docs/KMI-COVERAGE.md) | the exact per-KMI build matrix and the per-KMI build traps |
 | [Desktop & Anland guide](docs/ANLAND-DEPLOY.md) | Wayland desktop deployment, failure table, container tmpfs limits |
 | [Mali namespace fix](src/mali_nsfix/README.md) | mechanism, measurements, dry-run diagnostics |
