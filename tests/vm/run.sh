@@ -18,6 +18,9 @@ case "$log_dir" in out/*) ;; *) echo 'DS_VM_LOG_DIR must be under out/' >&2; exi
 case "$log_dir" in *..*) echo 'Invalid log directory' >&2; exit 1;; esac
 test -f "$root/${kernel#/work/}"
 test -f "$root/${module#/work/}"
+# The harness runs inside the container with the repo at /work.
+case "$kernel" in /work/*) ;; *) kernel="/work/$kernel" ;; esac
+case "$module" in /work/*) ;; *) module="/work/$module" ;; esac
 mkdir -p "$root/$log_dir"
 
 if ! docker image inspect droidspaces-lkm-vm:local >/dev/null 2>&1; then
@@ -47,7 +50,8 @@ docker run --rm -v "$root:/work" \
     $CC -static -O2 -Wall -Wextra -Werror /work/tests/vm/preexisting-ipc.c -lrt -o /tmp/preexisting-ipc
     mkdir -p /tmp/root/bin /tmp/root/dev /tmp/root/proc /tmp/root/sys
     cp /usr/local/bin/busybox-arm64 /tmp/root/bin/busybox
-    for app in $(/tmp/root/bin/busybox --list); do
+    # applet list from the host busybox; the guest gets the arm64 one.
+    for app in $(/bin/busybox --list); do
         test "$app" = busybox || ln -s busybox "/tmp/root/bin/$app"
     done
     cp /tmp/load-module /tmp/root/load-module
