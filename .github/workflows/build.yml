@@ -338,20 +338,14 @@ jobs:
           command -v zip >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zip unzip; }
 
           STAGE="$RUNNER_TEMP/ksu"
-          VKMS_STAGE="$RUNNER_TEMP/vkms"
-          rm -rf "$STAGE" "$VKMS_STAGE"; mkdir -p "$STAGE/ko" "$VKMS_STAGE/ko"
+          rm -rf "$STAGE"; mkdir -p "$STAGE/ko"
 
-          # vkms 不进主包：默认不加载，Mali 路线实测也不需要，需要时另装
-          # 附加包。其余 .ko 全部进主包。
+          # 所有 .ko 都进同一个包；vkms 默认不加载，安装时在非 Mali 平台
+          # （例如高通）会直接跳过。
           #
-          # vkms stays out of the main package: it is not loaded by default and
-          # the Mali route does not need it; it ships as an optional add-on.
-          for _ko in dist/*.ko; do
-            case "$(basename "$_ko")" in
-              vkms-*) cp "$_ko" "$VKMS_STAGE/ko/" ;;
-              *)      cp "$_ko" "$STAGE/ko/" ;;
-            esac
-          done
+          # Every .ko goes into one package; vkms is not loaded by default and
+          # the installer skips it on non-Mali platforms (e.g. Qualcomm).
+          cp dist/*.ko "$STAGE/ko/"
           # 符号清单随 ko 一起进包：action.sh 与 service.sh 用它查
           # /proc/kallsyms 的 __ksymtab_，直接报出本内核缺哪些符号
           # The symbol lists ship next to the .ko: action.sh and service.sh use
@@ -464,21 +458,14 @@ jobs:
           done
           [ "$_fail" -eq 0 ] || exit 1
 
-          # 主包：全 KMI 合并包（不含 vkms），开机按 osrelease 自动选。
+          # 主包：全 KMI 合并包，开机按 osrelease 自动选。
           #
-          # The main package: one combined package for every KMI (no vkms),
-          # selected at boot from osrelease.
+          # The main package: one combined package for every KMI, selected at
+          # boot from osrelease.
           MAIN_ZIP="$GITHUB_WORKSPACE/dist/droidspaces-lkm-arm64${VERSUF}.zip"
           ( cd "$STAGE" && zip -qr1 "$MAIN_ZIP" . )
           echo "=== 主包内容 / main package contents ==="
           unzip -l "$MAIN_ZIP"
-
-          # 附加包：vkms（可选，默认不加载）。
-          # Add-on package: vkms (optional, not loaded by default).
-          VKMS_ZIP="$GITHUB_WORKSPACE/dist/droidspaces-lkm-vkms-arm64${VERSUF}.zip"
-          ( cd "$VKMS_STAGE" && zip -qr1 "$VKMS_ZIP" . )
-          echo "=== vkms 附加包 / vkms add-on ==="
-          unzip -l "$VKMS_ZIP"
 
           _msz=$(wc -c < "$MAIN_ZIP")
           echo "main package: $_msz B"

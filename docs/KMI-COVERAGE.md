@@ -11,7 +11,7 @@
 | `mali_nsfix` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 Download the combined `droidspaces-lkm-arm64-<version>.zip` (picks the right build at boot
-from the kernel release). `vkms` ships separately as `droidspaces-lkm-vkms-arm64-<version>.zip`.
+from the kernel release). `vkms` is in the same package; the installer skips it on non-Mali platforms.
 
 > **Do not trust the CI job status alone.** Since v0.1.20 the build fails the job
 > when any required module is missing, but before that a partial build could
@@ -122,8 +122,8 @@ unzip -l droidspaces-lkm-arm64-<version>.zip | grep -oE '[a-z_0-9]+-android[0-9]
   | sed 's/-android.*//' | sort | uniq -c
 ```
 
-`vkms` is not in the combined package: it ships in
-`droidspaces-lkm-vkms-arm64-<version>.zip`.
+`vkms` is in the combined package too; the installer skips it on non-Mali platforms
+and Mali users can enable it with `enable_vkms`.
 
 ## QEMU verification
 

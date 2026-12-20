@@ -40,6 +40,9 @@ documented there as well.
 
 ### Changed
 
+- One package again: `vkms` is bundled with the rest and the installer skips it
+  on non-Mali platforms (e.g. Qualcomm). Mali users can still enable it with
+  `enable_vkms`. The separate `droidspaces-lkm-vkms` zip is gone.
 - `service.sh` and `customize.sh` rewrite vermagic right before loading.
 - `vkms` ships as a separate add-on package
   (`droidspaces-lkm-vkms-arm64-<version>.zip`); the main package keeps the

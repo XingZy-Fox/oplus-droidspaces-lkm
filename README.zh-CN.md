@@ -258,7 +258,7 @@ sh /data/adb/modules/droidspaces_lkm/action.sh doctor  # 一屏式状态
 | `droidspaces-lkm-android15-6.6-arm64-<version>.zip` | Android 15 / 6.6 |
 | `droidspaces-lkm-android16-6.12-arm64-<version>.zip` | Android 16 / 6.12 |
 
-`droidspaces-lkm-arm64-<version>.zip` 是**合并包**，里面包含全部 7 个 KMI 的产物，开机按内核版本 + `ro.board.first_api_level` 自动选对应那一份。`vkms` 不在其中：需要虚拟 render node 时再装 `droidspaces-lkm-vkms-arm64-<version>.zip`。
+`droidspaces-lkm-arm64-<version>.zip` 是**合并包**，里面包含全部 7 个 KMI 的产物，开机按内核版本 + `ro.board.first_api_level` 自动选对应那一份。`vkms` 也在其中，但安装时在非 Mali 平台（例如高通，Adreno 有原生 render node）会直接跳过；Mali 平台仍可用 `enable_vkms` 文件手动启用。
 
 > [!CAUTION]
 > **仅 arm64。** 非 GKI 内核、非 ARM64 设备不受支持。

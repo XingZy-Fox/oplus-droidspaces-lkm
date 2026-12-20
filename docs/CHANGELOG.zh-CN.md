@@ -37,6 +37,8 @@
 
 ### 变更
 
+- 恢复到单个包：`vkms` 与其余模块一起打包，安装时在非 Mali 平台（如高通）跳过；
+  Mali 平台仍可用 `enable_vkms` 启用。独立的 `droidspaces-lkm-vkms` 包已取消。
 - `service.sh` 与 `customize.sh` 在加载前先改写 vermagic。
 - `vkms` 拆成独立的附加包（`droidspaces-lkm-vkms-arm64-<version>.zip`），主包只保留
   默认会加载的模块。

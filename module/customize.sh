@@ -204,7 +204,24 @@ if [ -n "$INSTALL_KMI" ] && [ -d "$MODPATH/ko" ]; then
     LKM_DIR="$MODPATH/lkm"
     rm -rf "$LKM_DIR"
     mkdir -p "$LKM_DIR"
+    # vkms 只在 Mali 平台有意义（Adreno 有原生 render node）；非 Mali 平台
+    # （典型是高通）直接不装到本机。
+    #
+    # vkms only helps on Mali platforms (Adreno has a native render node);
+    # skip installing it elsewhere (typically Qualcomm).
+    _keep_vkms() {
+        case "$(getprop ro.hardware 2>/dev/null)" in
+            *mt[0-9]*|*MT[0-9]*) return 0 ;;
+        esac
+        [ -e /dev/mali0 ] && return 0
+        grep -q '^mali_kbase' /proc/modules 2>/dev/null && return 0
+        return 1
+    }
     for _m in lkm4ctr droidspaces_core mali_nsfix vkms; do
+        if [ "$_m" = vkms ] && ! _keep_vkms; then
+            ui_print "- ${M_VKMS_SKIP}"
+            continue
+        fi
         _src="$MODPATH/ko/$_m-$INSTALL_KMI.ko"
         [ -f "$_src" ] && cp "$_src" "$LKM_DIR/"
     done

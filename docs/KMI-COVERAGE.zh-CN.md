@@ -11,7 +11,7 @@
 | `mali_nsfix` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 下载全 KMI 合并包 `droidspaces-lkm-arm64-<version>.zip`（开机按 `osrelease` 自动选）；
-`vkms` 单独发布为 `droidspaces-lkm-vkms-arm64-<version>.zip`。
+`vkms` 也在同一个包里；安装时在非 Mali 平台会跳过。
 
 > **不要只看 CI job 状态。** 从 v0.1.20 起，必需模块缺任何一个构建都会失败，
 > 但在此之前，残缺的构建也可能是绿的。权威的检查方式是看产物列表 —— 见
@@ -114,7 +114,7 @@ unzip -l droidspaces-lkm-arm64-<version>.zip | grep -oE '[a-z_0-9]+-android[0-9]
   | sed 's/-android.*//' | sort | uniq -c
 ```
 
-`vkms` 不在合并包里：它单独发布在 `droidspaces-lkm-vkms-arm64-<version>.zip`。
+`vkms` 也在合并包里；非 Mali 平台安装时跳过，Mali 平台可用 `enable_vkms` 启用。
 
 ## QEMU 验证
 
