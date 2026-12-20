@@ -1,17 +1,17 @@
 #!/system/bin/sh
-# i18n.sh - 模块文案的语言目录
+# i18n.sh - string catalog for module messages
 #
-# 由 customize.sh / action.sh / service.sh source。
+# Sourced by customize.sh / action.sh / service.sh.
 #
-# 设计约束（重要）：**机器可读的部分一律不翻译**。
-#   [OK] / [FAIL] / [缺] / [缺符号] / [--] / [MISS]   标记
-#   符号名、KMI 标签、内核版本串、路径                数据
-# 只翻译这些标记后面的人读描述。这样用户贴出来的日志
-# 既能被人读懂，也能被 grep 正确解析。
+# Design rule (important): **never translate machine-readable parts**.
+#   [OK] / [FAIL] / [--] / [MISS] and "missing"   markers
+#   symbol names, KMI labels, kernel release, paths   data
+# Only the human-readable description after a marker is translated, so a pasted
+# log stays readable and greppable.
 #
-# 语言判定顺序：
-#   persist.sys.locale  →  ro.product.locale  →  ro.product.locale.language
-# 取不到就用英文（国际用户优先，而不是默认中文）。
+# Language detection order:
+#   persist.sys.locale  ->  ro.product.locale  ->  ro.product.locale.language
+# Falls back to English (international users first, not Chinese).
 
 _i18n_locale() {
     for _p in persist.sys.locale ro.product.locale ro.product.locale.language; do
@@ -23,23 +23,23 @@ _i18n_locale() {
 
 _RAW=$(_i18n_locale)
 
-# 只看语言部分，忽略地区：zh-CN / zh_CN / zh-Hans-CN / zh-rTW 都归到 zh
+# Keep only the language part, ignore the region: zh-CN / zh_CN / zh-Hans-CN / zh-rTW all map to zh
 case "$_RAW" in
     zh*|*Hans*|*Hant*|*CN*|*TW*|*HK*) LANG_CODE=zh ;;
     ja*|*JP*)                         LANG_CODE=ja ;;
     *)                                LANG_CODE=en ;;
 esac
 
-# 允许 installer / 用户强制指定：LKM4CTR_LANG=zh
+# Allow the installer / user to override: LKM4CTR_LANG=zh
 [ -n "$LKM4CTR_LANG" ] && LANG_CODE="$LKM4CTR_LANG"
 
 # ---------------------------------------------------------------------------
-# 文案
+# Strings
 #
-# 变量名统一 M_ 前缀。英文是兜底，任何键在目标语言里缺失都回退英文。
+# Every key uses the M_ prefix. English is the fallback for any missing key.
 # ---------------------------------------------------------------------------
-# 先把英文填成默认值，各语言分支只覆盖自己翻译过的键。
-# 这样某个语言漏翻一个键时回退到英文，而不是输出空字符串。
+# English defaults are filled first; each language only overrides what it
+# translated, so a missing key falls back to English instead of an empty string.
 M_KERNEL="Kernel  "
 M_MODULE_VER="Version "
 M_ARCH="Arch    "
@@ -138,7 +138,6 @@ M_ROUTE_NO_KEY="No volume key detected; using auto. Change it later with action.
 M_ROUTE_SET="route set to %s (takes effect after reboot)"
 M_ROUTE_QUALCOMM="route=auto (default for Qualcomm)"
 M_ROUTE_CHANGE="Change the route any time with action.sh route auto|anland6|desktop5."
-M_PACKAGES="One-click packs:"
 M_VKMS_SKIP="vkms is only useful on Mali platforms; not installed on this device"
 M_LKM_KMI="lkm/ candidates for KMI: %s"
 M_LKM_NO_CANDIDATE="no lkm/ candidate for KMI %s; service.sh retries at boot"
@@ -194,21 +193,21 @@ M_AUTO_DISABLE_HINT="Troubleshoot: adb pull /data/adb/droidspaces_lkm.d/hang-rep
 case "$LANG_CODE" in
 
 zh)
-    # --- 通用 ---
+    # --- common ---
     M_KERNEL="内核    "
     M_MODULE_VER="模块版本"
     M_ARCH="架构    "
     M_NONE="无"
     M_COMPONENTS="组件"
 
-    # --- customize.sh 安装期 ---
+    # --- customize.sh install time ---
     M_INSTALL_TAGLINE="在原始 GKI 内核上补齐容器能力"
     M_ARCH_UNSUPPORTED="本模块只支持 arm64，当前架构："
     M_INSTALL_ABORTED="安装已中止"
     M_KERNEL_LINE="内核主线"
     M_KERNEL_UNSUPPORTED="未在支持列表中的内核主线"
     M_KMI_UNKNOWN="读不到设备出厂 API level；请安装与设备匹配的那个包。"
-    M_KMI_MISMATCH_HEAD="这个包不是本机 Android 代际的模块。"
+    M_KMI_MISMATCH_HEAD="这个包与设备的 Android 代际不匹配。"
     M_KMI_MISMATCH="包=%s 设备=%s"
     M_KMI_MISMATCH_TAIL="装错代不会报错（vermagic 只比到 5.10/5.15），但可能在 namespace 路径上卡死。请改下载与设备代际同名的包。"
     M_LOAD_STAGE="加载阶段: late_start（service.sh），不阻塞开机"
@@ -218,7 +217,7 @@ zh)
     M_REBOOT_AFTER="安装完成后请重启设备"
     M_DESC="原生 GKI 容器支持：PID/IPC/UTS/user ns、devtmpfs、macvlan、IPv6 NAT、vkms、cgroup cpu.max/pids 仿真。"
 
-    # --- action.sh 段标题 ---
+    # --- action.sh section titles ---
     M_SEC_STATE="开机状态"
     M_SEC_LOAD="加载状态"
     M_SEC_KOSWITCH="模块开关（ko_switch）"
@@ -227,7 +226,7 @@ zh)
     M_SEC_CAPS="能力验证"
     M_SEC_LOG="日志（末尾 30 行）"
 
-    # --- action.sh 状态 ---
+    # --- action.sh state ---
     M_BOOTCOUNT="开机计数"
     M_BOOTCOUNT_HINT="（>3 会自禁用）"
     M_DISABLE="disable "
@@ -240,7 +239,7 @@ zh)
     M_BLACKLIST="黑名单  "
     M_NOT_LOADED="未加载"
 
-    # --- action.sh 导出检查 ---
+    # --- action.sh export check ---
     M_EXPORT_NONE="无法从内核版本推导 KMI，跳过"
     M_EXPORT_NOFILE="没有符号清单 ko/symcheck-%s.txt（旧版模块包？）"
     M_EXPORT_ALL_OK="本内核导出了清单里全部符号"
@@ -248,7 +247,7 @@ zh)
     M_EXPORT_MISS_HEAD="共 %s 条缺失。这是厂商内核的导出表差异，"
     M_EXPORT_MISS_TAIL="不是模块包损坏 —— 报 issue 时请把这整段贴上去。"
 
-    # --- 能力验证 ---
+    # --- capability checks ---
     M_CAP_USERNS="user namespace"
     M_CAP_PIDMNT="PID + mount 命名空间组合"
     M_CAP_PROC="容器内挂载 /proc"
@@ -303,8 +302,7 @@ zh)
     M_ROUTE_SET="route 已设为 %s（重启后生效）"
     M_ROUTE_QUALCOMM="route=auto（高通平台默认）"
     M_ROUTE_CHANGE="随时可用 action.sh route auto|anland6|desktop5 切换路线。"
-    M_PACKAGES="懒人包："
-    M_VKMS_SKIP="vkms 只在 Mali 平台有意义，本机不安装"
+    M_VKMS_SKIP="vkms 只在 Mali 平台有意义，该设备不安装"
     M_LKM_KMI="lkm/ 候选对应 KMI：%s"
     M_LKM_NO_CANDIDATE="KMI %s 没有 lkm/ 候选；开机时 service.sh 会重试"
     M_LKM_ALREADY="droidspaces_core 已加载，跳过安装时试加载"
@@ -312,7 +310,7 @@ zh)
     M_LKM_LOAD_FAIL="核心模块本次未加载；开机时 service.sh 会重试（见 /data/adb/droidspaces_lkm.log）"
     M_ROUTE_NOW="当前路线"
 
-    # --- service.sh 开机日志 ---
+    # --- service.sh boot log ---
     M_LOG_LOADING="--- 加载 ---"
     M_LOG_LSMOD="--- lsmod ---"
     M_LOG_CAPS="--- 能力验证 ---"
@@ -326,7 +324,7 @@ zh)
     M_LOG_MISSING_SYM="需要但本内核未导出:"
     M_LOG_MISSING_SYM_TAIL="（这是厂商内核的导出表差异，不是模块包损坏）"
     M_LOG_OPTIONAL="可选，跳过"
-    # --- 本次新增（service / post-fs-data / boot-completed 的输出）---
+    # --- service / post-fs-data / boot-completed output ---
     M_ROUTE_INVALID="[WARN] route '%s' 非法，回落 auto"
     M_ROUTE_DEFAULT="route:    %s%s"
     M_ROUTE_DEFAULT_MARK="（默认，无配置文件）"
@@ -351,7 +349,7 @@ zh)
     M_DOC_DMESG="-- dmesg 尾部:"
     M_DOC_MLOG="-- 模块日志尾部:"
     M_PSTORE_HEAD="=== pstore 现场 ==="
-    M_PSTORE_KERNEL="本机内核: %s"
+    M_PSTORE_KERNEL="设备内核: %s"
     M_PSTORE_NOTE="说明: 上一次启动是内核崩溃退出的（正常重启时 pstore 为空）"
     M_PSTORE_SAVED="上次启动是内核崩溃退出，pstore 现场已保存：%s"
     M_PSTORE_ATTACH="  把这个文件贴到 issue 里，里面通常有 panic 前的完整 dmesg"
@@ -362,7 +360,7 @@ zh)
 
 
 ja)
-    # 日语只做最小覆盖：大部分键回退英文，这里补齐最显眼的几句
+    # Japanese is a minimal overlay: most keys fall back to English; only the most visible lines are translated
     M_KERNEL="カーネル "
     M_MODULE_VER="モジュール版"
     M_ARCH="アーキ  "
@@ -487,20 +485,21 @@ ja)
     ;;
 
 *)
-    # 英文默认值已提到 case 之前，这里不需要再赋值
+    # English defaults are set before the case; nothing to assign here
 
     :
     ;;
 esac
 
-# 带参数的文案：printf 一次，避免各脚本自己拼
+# Parameterised strings: one printf, so callers do not concatenate
 #   msg M_CAP_DEVTMPFS 12
 msg() {
     _fmt="$1"; shift
-    # 模板里出现 %n 会让 printf 往栈上写整数（格式串漏洞里唯一真正危险的
-    # 指示符）。当前模板都是仓库内的静态文案，%n 进不来；这里加一道拒绝是
-    # 纵深防御，防止将来有人往 i18n 里塞带 %n 的串、或把外部内容误当模板传
-    # 进来时变成内存写。其余 %s/%d 都只读参数，安全。
+    # A %n in the template makes printf write an integer to the stack (the only
+    # really dangerous format specifier). Templates are static in-repo strings
+    # today; rejecting %n is defence in depth against a future template carrying
+    # it or external content being passed as a template. %s/%d only read
+    # arguments and are safe.
     case "$_fmt" in
         *%n*) printf '%s\n' "$_fmt"; return ;;
     esac

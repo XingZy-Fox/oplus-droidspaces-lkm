@@ -1,21 +1,21 @@
 #!/system/bin/sh
-# action.sh - KernelSU 模块页「操作」按钮
+# action.sh - KernelSU module "Action" button
 #
-# 用途：给出"当前到底能用什么"的一屏结论。用户报 issue 时贴这一段就够定位
-# 大部分问题（模块有没有加载、KMI 选得对不对、能力是否真的可用）。
+# Purpose: a one-screen verdict of what actually works right now. Pasting it
+# into an issue covers most problems (module loaded, right KMI, capabilities).
 #
-# 国际化：文案来自 i18n.sh，按系统语言显示。
-# 但 [OK] / [FAIL] / [--] / [缺] 这些标记、符号名、KMI 标签一律不翻译 ——
-# 它们是机器可读的，翻译了日志就没法 grep 也没法跨语言比对了。
+# i18n: strings come from i18n.sh and follow the system language. But the
+# [OK] / [FAIL] / [--] / [SYM] markers, symbol names and KMI labels are never
+# translated: they are machine-readable and must stay greppable across locales.
 
 MODDIR=${0%/*}
 [ "$MODDIR" = "$0" ] && MODDIR=.
 LOG=/data/adb/droidspaces_lkm.log
 STATE_DIR=/data/adb/droidspaces_lkm.d
 
-# 子命令：
-#   action.sh route auto|anland6|desktop5   切换显示路线（写 module/route，重启生效）
-#   action.sh doctor                         只输出诊断段
+# Subcommands:
+#   action.sh route auto|anland6|desktop5   switch the display route (writes module/route, reboot to apply)
+#   action.sh doctor                        print the diagnostics section only
 case "${1:-}" in
     route)
         _r=$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')
@@ -32,9 +32,9 @@ case "${1:-}" in
         ;;
 esac
 
-# `action.sh doctor`：只输出诊断段（状态/加载/导出/能力），不打日志尾部。
-# 借鉴 live-gpu-driver 的 doctor 子命令；KernelSU 的「操作」按钮不带参数
-# 调用本脚本，默认路径与原来完全一致。
+# `action.sh doctor`: diagnostics only (state/load/exports/capabilities), no log tail.
+# KernelSU's Action button calls this script without arguments; the default path
+# is unchanged.
 _DOCTOR=0
 [ "${1:-}" = "doctor" ] && _DOCTOR=1
 
@@ -83,9 +83,10 @@ else
 fi
 echo
 
-# 逐模块加载开关（手写 ko_switch 文件）。这里把每个模块的意图摊开成
-# 机器可读一行：switch=<1|0|default> loaded=<yes|no>，语言无关，脚本和
-# Issue 模板可直接 grep。default = ko_switch 没这一条，走旧开关/route/默认。
+# Per-module load switches (hand-written ko_switch). Print each module's intent as
+# one machine-readable line: switch=<1|0|default> loaded=<yes|no>, language
+# independent so scripts and issue templates can grep it. default = no ko_switch
+# entry, so the legacy switch/route/default applies.
 echo "=== ${M_SEC_KOSWITCH} ==="
 [ -r "$MODDIR/ko_switch" ] || echo "  (${M_KO_FILE_ABSENT})"
 for _kn in droidspaces_core mali_nsfix vkms; do
@@ -97,8 +98,8 @@ for _kn in droidspaces_core mali_nsfix vkms; do
     _ld=no; grep -q "^${_kn} " /proc/modules 2>/dev/null && _ld=yes
     echo "  ko_mod ${_kn} switch=${_kv} loaded=${_ld}"
 done
-# droidspaces_core 的组件级黑名单：同样一行一个，语言无关。
-# 组件名与 src/core/core_main.c 的组件表一致；文件缺失 = 全部启用。
+# Component blacklist of droidspaces_core: one line each, language independent.
+# Names match the component table in src/core/core_main.c; no file = all enabled.
 echo "=== ${M_SEC_COMPONENTS} ==="
 _bl=$(cat /sys/module/droidspaces_core/parameters/component_blacklist 2>/dev/null)
 for _cn in lkm4ctr pids cpu uart_guard devtmpfs ip6nat macvlan; do
@@ -111,20 +112,21 @@ done
 echo
 
 echo "=== ${M_SEC_EXPORT} ==="
-# 构建期把每个 .ko 的未定义符号导成 ko/symcheck-<kmi>.txt。
-# 这里拿清单查 /proc/kallsyms 的 __ksymtab_ 条目 —— 直接报出「本内核缺哪些」，
-# 不依赖能读 dmesg（有些厂商内核上读不到，用户只能看到笼统的 unknown symbol）。
+# The build writes each .ko's undefined symbols to ko/symcheck-<kmi>.txt.
+# Look them up in /proc/kallsyms' __ksymtab_ entries to name exactly what this
+# kernel lacks, without needing dmesg (unreadable on some vendor kernels).
 _kmi=""
-# 不能只抄 service.sh 第一段那个模式（*android14*-6.1*）：它要求内核串里
-# 出现字面量 "-6.1"，而实际串是 6.1.157-android14-11-o-g...，只有 "6.1.157-"。
-# service.sh 能得出正确 KMI 是靠后面的回退（androidNN + X.Y 拼），这里照做。
+# Do not copy service.sh's first pattern (*android14*-6.1*): it needs the literal
+# "-6.1" in the release string, but a real one is 6.1.157-android14-11-o-g... with
+# only "6.1.157-". service.sh gets the right KMI through its androidNN + X.Y
+# fallback; do the same here.
 _krel=$(uname -r)
 _kandroid=$(echo "$_krel" | grep -oE 'android[0-9]+' | head -1)
 _kmajor=$(echo "$_krel" | grep -oE '^[0-9]+[.][0-9]+' | head -1)
 if [ -n "$_kandroid" ] && [ -n "$_kmajor" ]; then
     _kmi="${_kandroid}-${_kmajor}"
 fi
-# 兜底：service.sh 开机时已经把推导结果写进日志，直接读它
+# Fallback: service.sh logs the derived KMI at boot, read it from there
 if [ -z "$_kmi" ] && [ -f "$LOG" ]; then
     _kmi=$(grep -a 'kmi:' "$LOG" 2>/dev/null | tail -1 | sed 's/.*kmi:[[:space:]]*//' | tr -d ' \r')
     case "$_kmi" in android*) ;; *) _kmi="" ;; esac
@@ -135,14 +137,12 @@ if [ -z "$_kmi" ]; then
 elif [ ! -f "$_sf" ]; then
     echo "  [--]   $(msg "$M_EXPORT_NOFILE" "$_kmi")"
 else
-    # /proc/kallsyms 只读一次。
+    # Read /proc/kallsyms once.
     #
-    # 之前是每查一个符号就 grep 一遍整个文件：641 条依赖 × 二十多万行
-    # （CONFIG_KALLSYMS_ALL=y 的设备），在 KSU 的「操作」按钮里就是看起来
-    # 卡死 —— 用户等不到输出就退出了。
-    #
-    # 现在先抽出一份导出符号名单（__ksymtab_ 后面的名字），再用 awk 单趟比对。
-    # 两个文件的读取次数都是 1。
+    # It used to grep the whole file per symbol: hundreds of dependencies times
+    # 200k+ lines on CONFIG_KALLSYMS_ALL=y, which looked like a hang in
+    # KernelSU's Action button. Now extract the exported names (after
+    # __ksymtab_) once and compare with a single awk pass.
     _have=$(mktemp)
     grep -a '__ksymtab_' /proc/kallsyms 2>/dev/null \
         | sed 's/.*__ksymtab_//' | sort -u > "$_have"
@@ -157,7 +157,7 @@ else
     if [ "$_miss" -eq 0 ]; then
         echo "  [OK]   ${M_EXPORT_ALL_OK}"
     else
-        # 标记 [缺] 不翻译；后面的描述由 i18n 给
+        # The [SYM] marker is not translated; the description comes from i18n
         awk -v fmt="$M_EXPORT_MISS_ONE" '
             FNR == NR { have[$1] = 1; next }
             NF >= 2 && !($2 in have) { printf "  [SYM]  "; printf fmt "\n", $1, $2 }
@@ -178,26 +178,28 @@ else
     echo "  [FAIL] ${M_CAP_USERNS}"
 fi
 
-# PID + mount 命名空间组合。不带 -U：容器用的是宿主的 user namespace，
-# 加 -U 会进入一个新 userns，那里的 root 挂不了 proc（内核的 userns 挂载限制），
-# 报出来的 FAIL 与模块能力无关。service.sh 用的也是不带 -U 的写法。
+# PID + mount namespace combination, without -U: containers use the host user
+# namespace, and -U enters a new userns whose root cannot mount proc (kernel
+# userns mount restriction), producing a FAIL unrelated to the module. service.sh
+# uses the same form.
 if unshare -pmf true 2>/dev/null; then
     echo "  [OK]   ${M_CAP_PIDMNT}"
 else
     echo "  [FAIL] ${M_CAP_PIDMNT}"
 fi
 
-# 容器内挂载 /proc。挂到临时目录而不是覆盖 /proc：
-# 覆盖一个已存在的挂载点在 userns 下会 EPERM，且真挂上去会污染当前会话。
+# Mount /proc inside a container, onto a temp dir instead of over /proc:
+# mounting over an existing mount point fails with EPERM in a userns and would
+# pollute this session.
 #
-# 路径放 /mnt 而不是 /data/local/tmp：本脚本以 root 跑，而 /data/local/tmp 全局
-# 可写，普通用户可以先把它做成指向敏感目录的符号链接，root 的 mount 会跟着链
-# 挂到攻击者选定的目标上。/mnt 只有 root 能写（下面 devtmpfs 探针也用它），
-# 攻击面消失。再加一道 -L 检查兜底，万一被换成链接就直接放弃。
+# Use /mnt, not /data/local/tmp: this script runs as root and /data/local/tmp is
+# world-writable, so a user could pre-create a symlink to a sensitive directory
+# and root's mount would follow it. /mnt is root-only (the devtmpfs probe below
+# uses it too). The -L check bails out if it ever became a link.
 _procmnt=/mnt/.dsp_proctest
 if [ -L "$_procmnt" ]; then
-    # 是指向别处的符号链接（-L 不跟随）：绝不跟着挂，判 FAIL。
-    # 注意不能只用 [ ! -d ]：-d 会跟随符号链接，symlink 指向目录时会当成正常目录放过。
+    # A symlink elsewhere (-L does not follow): never mount through it.
+    # Do not use [ ! -d ] alone: -d follows the link and would accept it.
     echo "  [FAIL] ${M_CAP_PROC}"
 else
     mkdir -p "$_procmnt" 2>/dev/null
@@ -210,12 +212,12 @@ else
     fi
 fi
 
-# /proc/filesystems 的格式是 "nodev<TAB>devtmpfs"：第一列是 nodev，
-# 文件系统名在第二列。用 ^devtmpfs 永远匹配不到 —— 这个错误让「操作」按钮
-# 一直报「devtmpfs 未注册」，而 droidspaces check 显示 [✓] devtmpfs support。
+# /proc/filesystems is "nodev<TAB>devtmpfs": the fs name is the last column.
+# Matching ^devtmpfs never hits - that bug made the Action button always report
+# "devtmpfs not registered" while droidspaces check showed [v] devtmpfs support.
 if awk '{print $NF}' /proc/filesystems 2>/dev/null | grep -qx devtmpfs; then
-    # probe=2 只注册文件系统、不装 device_add 钩子，所以挂上去是空的。
-    # 对 Droidspaces 而言注册本身就够了，这里如实标注节点数。
+    # probe=2 only registers the filesystem (no device_add hook), so it mounts
+    # empty. Registration is enough for Droidspaces; report the node count as-is.
     n=0
     mkdir -p /mnt/.dsp_devtest 2>/dev/null
     if mount -t devtmpfs devtmpfs /mnt/.dsp_devtest 2>/dev/null; then
@@ -228,23 +230,24 @@ else
     echo "  [--]   ${M_CAP_DEVTMPFS_NO}"
 fi
 
-# 容器内 systemd 把 /run 挂成 tmpfs，resolvconf 的 setfacl、NixOS suid-sgid
-# wrappers 的 setcap 都落在上面。部分厂商内核关掉了 CONFIG_TMPFS_XATTR /
-# CONFIG_TMPFS_POSIX_ACL（Meizu 21 Pro 6.1.25 实测如此），这两类调用一律
-# Operation not supported —— 编译期特性，LKM 无法补齐，只能容器侧绕开。
-# GKI 内核开了 IKCONFIG，/proc/config.gz 一读便知；没有 config.gz 的内核
-# 如实标注 NA。
+# systemd inside the container mounts /run as tmpfs, where resolvconf's setfacl
+# and NixOS suid-sgid wrappers' setcap land. Some vendor kernels disable
+# CONFIG_TMPFS_XATTR / CONFIG_TMPFS_POSIX_ACL, and both calls then fail with
+# Operation not supported - a compile-time feature an LKM cannot add, so the
+# container must work around it. GKI enables IKCONFIG, so /proc/config.gz tells;
+# kernels without it report NA.
 #
-# 配置来源可以用 DSL_KERNEL_CONFIG 覆盖（CI 用 fixture 测判定逻辑）。
-# .gz 走 zcat，纯文本直接 cat —— 有些内核把 config 放成未压缩的 /proc/config。
+# DSL_KERNEL_CONFIG overrides the config source (CI uses fixtures).
+# .gz goes through zcat, plain text through cat.
 DSL_KERNEL_CONFIG=${DSL_KERNEL_CONFIG:-/proc/config.gz}
 
-# 读配置的唯一入口，一律用管道喂给 grep。
+# The only config reader; always pipe it into grep.
 #
-# 不要把整份 config 存进变量再 printf 出来：Android 的 /system/bin/printf
-# 是外部命令（toybox），单个参数受 MAX_ARG_STRLEN（128KB）限制，GKI 的
-# config 解压后约 260KB，printf 直接 "Argument list too long"，grep 拿到
-# 空输入，tmpfs / netfilter 的判定全部失真（v0.1.28 实测踩过）。
+# Never store the whole config in a variable and printf it: Android's
+# /system/bin/printf is external (toybox) and a single argument is limited by
+# MAX_ARG_STRLEN (128KB), while a GKI config is ~260KB decompressed. printf then
+# fails with "Argument list too long", grep sees nothing and every tmpfs /
+# netfilter verdict is wrong.
 _kcfg_read() {
     case "$DSL_KERNEL_CONFIG" in
         *.gz|*.xz) zcat "$DSL_KERNEL_CONFIG" 2>/dev/null ;;
@@ -264,18 +267,17 @@ else
     echo "  [NA]   ${M_CAP_TMPFS_NA}"
 fi
 
-# Docker / iptables 能力（issue #5 的根因）。
+# Docker / iptables capabilities (the root cause of issue #5).
 #
-# GKI 内核不带 nf_tables：iptables-nft 与内核没有可用的 nf_tables ABI，
-# 容器里报 "iptables v1.8.10 (nf_tables): Could not fetch rule set generation id:
-# Invalid argument"。同时 GKI 也没有 CONFIG_BRIDGE_NETFILTER（内核树里连
-# br_netfilter.c 都没有），docker 默认的 bridge 网络模式因此拿不到 NAT。
+# GKI kernels ship no nf_tables: iptables-nft has no usable ABI and fails with
+# "Could not fetch rule set generation id: Invalid argument". GKI also lacks
+# CONFIG_BRIDGE_NETFILTER (not even br_netfilter.c), so docker's default bridge
+# network gets no NAT.
 #
-# 两者都是编译期配置，任何内核模块都补不齐。这里只如实报出来，让人知道
-# 该走 iptables-legacy + --network=host（见 README §10.5）。
+# Both are compile-time settings no module can add. Report them so users know
+# to use iptables-legacy + --network=host (README section 10.5).
 #
-# 复用 _kcfg_read 管道入口，不再把整份 config 存进变量（见上：Android 的
-# 外部 printf 单个参数限 128KB，260KB 的 config 会直接失败）。
+# Reuse the _kcfg_read pipe; never keep the whole config in a variable.
 if [ -r "$DSL_KERNEL_CONFIG" ]; then
     _nfcfg=$(_kcfg_read |
         grep -E '^CONFIG_(NF_TABLES|BRIDGE_NETFILTER|IP_NF_IPTABLES|NETFILTER_XTABLES_COMPAT|IP_NF_NAT)=')
@@ -285,16 +287,16 @@ if [ -r "$DSL_KERNEL_CONFIG" ]; then
     _xtc=$(printf '%s\n' "$_nfcfg" | grep -E '^CONFIG_NETFILTER_XTABLES_COMPAT=' | head -1 | cut -d= -f2)
     _nat=$(printf '%s\n' "$_nfcfg" | grep -E '^CONFIG_IP_NF_NAT=' | head -1 | cut -d= -f2)
 
-    # nft 内核 ABI：只有编成 y 才能直接用；=m 时要模块已加载才行。
+    # nft kernel ABI: only =y works directly; =m needs the module loaded.
     case "$_nft" in
         y) _nf_nft=yes; echo "  [OK]   ${M_CAP_NF_NFT}" ;;
         m) _nf_nft=no;  echo "  [--]   ${M_CAP_NF_NFT_MOD}" ;;
         *) _nf_nft=no;  echo "  [--]   ${M_CAP_NF_NFT_NO}" ;;
     esac
 
-    # legacy iptables：xtables 兼容层 + IPv4 NAT 都要在。
-    # config 说 =m 而模块已经在跑（/proc/net/ip_tables_names 存在）也算可用 ——
-    # 那才是真实状态，config 只说明"能不能"。
+    # legacy iptables: xtables compat layer + IPv4 NAT.
+    # =m in the config but already running (/proc/net/ip_tables_names exists)
+    # counts as usable - that is the real state, config only says "can".
     _nf_legacy=no
     if [ "$_ipt" = "y" ] && [ "$_xtc" = "y" ] && [ "$_nat" = "y" ]; then
         _nf_legacy=yes
@@ -307,25 +309,25 @@ if [ -r "$DSL_KERNEL_CONFIG" ]; then
         echo "  [--]   ${M_CAP_NF_LEGACY_NO}"
     fi
 
-    # bridge netfilter：docker 默认 bridge 模式做 NAT 的前提。
+    # bridge netfilter: prerequisite for NAT in docker's default bridge mode.
     case "$_brf" in
         y) echo "  [OK]   ${M_CAP_NF_BRIDGE}"; _nf_brf=yes ;;
         *) echo "  [--]   ${M_CAP_NF_BRIDGE_NO}"; _nf_brf=no ;;
     esac
 
-    # 机器可读一行：脚本和 Issue 模板可以直接 grep，不受语言影响
+    # Machine-readable line: greppable by scripts and issue templates.
     echo "  nft_status nf_tables=${_nf_nft} legacy=${_nf_legacy} ipv4_nat=${_nat:-no} bridge_netfilter=${_nf_brf}"
 else
     echo "  [NA]   ${M_CAP_NF_NA}"
     echo "  nft_status nf_tables=unknown legacy=unknown ipv4_nat=unknown bridge_netfilter=unknown"
 fi
 
-# 显示链路的两个不同要素，别混：
-#   /dev/mali0        —— Droidspaces --hw-access 映射的设备节点；mali_nsfix
-#                        只负责让容器内进程能用它建 GPU context。
-#   /dev/dri/renderD128 —— DRM render node，标准 Wayland 合成器（5.x / 自带
-#                        合成器的桌面）才要，由 vkms 提供；6.x waylandbridge
-#                        直接用 /dev/mali0，不需要它。
+# Two distinct parts of the display chain:
+#   /dev/mali0         - device node mapped by Droidspaces --hw-access; mali_nsfix
+#                        only lets container processes create a GPU context with it.
+#   /dev/dri/renderD128 - DRM render node, needed only by a standard Wayland
+#                        compositor (5.x / self-composited desktop), provided by
+#                        vkms; 6.x waylandbridge uses /dev/mali0 directly.
 if [ -e /dev/mali0 ]; then
     echo "  [OK]   ${M_DISP_MALI0}"
 else
@@ -337,9 +339,9 @@ else
     echo "  [--]   ${M_DISP_KBASE_NO}"
 fi
 
-# vkms 默认不加载。缺不缺取决于走哪条桌面路线（6.x waylandbridge 不需要，
-# 5.x / 自带合成器的桌面需要），所以缺失本身不算失败。
-# 只有用户显式开了 enable_vkms 却没拿到节点时才标 FAIL。
+# vkms is not loaded by default. Whether it is needed depends on the desktop
+# route (6.x waylandbridge does not; 5.x / self-composited does), so absence
+# alone is not a failure. FAIL only when enable_vkms is set but the node is gone.
 if [ -e /dev/dri/renderD128 ]; then
     echo "  [OK]   ${M_CAP_VKMS}"
 elif [ -f "/data/adb/modules/droidspaces_lkm/enable_vkms" ]; then
@@ -348,11 +350,12 @@ else
     echo "  [--]   ${M_CAP_VKMS_NO} (${M_VKMS_HINT})"
 fi
 
-# Mali：有 /dev/mali0 说明是 Mali 平台，这时 mali_nsfix 是否加载决定容器内能否
-# 创建 GPU context。没有 /dev/mali0 的设备直接标 [--]，不制造无关的 FAIL。
+# Mali: /dev/mali0 means a Mali platform, where mali_nsfix decides whether a
+# container can create a GPU context. Devices without it get [--], not a
+# misleading FAIL.
 #
-# 除了 [OK]/[FAIL]，把模块自己的状态参数摊开报：armed / 探针可用性 / 布局校验 /
-# 绑定的驱动 / 拦截计数。用户贴一段就能定位「没生效」到底是哪一环。
+# Beyond [OK]/[FAIL], dump the module's own state: armed / probe availability /
+# layout check / bound driver / interception counters.
 if [ -e /dev/mali0 ] || lsmod | grep -q '^mali_kbase'; then
     if ! lsmod | grep -q '^mali_nsfix'; then
         echo "  [FAIL] ${M_MALI_NOT_LOADED}"
@@ -364,9 +367,8 @@ if [ -e /dev/mali0 ] || lsmod | grep -q '^mali_kbase'; then
         _drv=$(cat "$_p/nshf_driver" 2>/dev/null)
         _seen=$(cat "$_p/nshf_seen" 2>/dev/null)
         _hits=$(cat "$_p/nshf_hits" 2>/dev/null)
-        # 参数表示不统一：nshf_active 是 int（sysfs 显示 1/0），
-        # nshf_probe_ok / nshf_layout_valid 是 bool（sysfs 显示 Y/N）。
-        # 只认 "1" 会把明明校验通过的 bool 报成 FAIL，两种表示都要接受。
+        # Mixed representations: nshf_active is int (1/0 in sysfs), while
+        # nshf_probe_ok / nshf_layout_valid are bool (Y/N). Accept both.
         case "$_act" in
             1|Y|y) echo "  [OK]   ${M_MALI_ACTIVE} (${M_MALI_DRIVER}=${_drv:-?})" ;;
             *) echo "  [FAIL] ${M_MALI_DRY}" ;;
@@ -380,20 +382,14 @@ if [ -e /dev/mali0 ] || lsmod | grep -q '^mali_kbase'; then
             *) echo "  [FAIL] ${M_MALI_LAYOUT_BAD}" ;;
         esac
         printf "         %s\n" "$(printf "$M_MALI_COUNT" "${_seen:-?}" "${_hits:-?}")"
-        # 机器可读一行：脚本和 Issue 模板可以直接 grep，不受语言影响
+        # Machine-readable line: greppable by scripts and issue templates.
         echo "  nshf_status active=${_act:-?} probe_ok=${_probe:-?} layout=${_lay:-?} driver=${_drv:-?} seen=${_seen:-?} hits=${_hits:-?}"
     fi
 else
     echo "  [--]   ${M_MALI_NA}"
 fi
 
-echo
-echo "=== ${M_PACKAGES} ==="
-echo "  5.x: https://github.com/misaka5202/Droidspaces-rootfs-Desktop-builder"
-echo "  6.x: https://github.com/misaka5202/droidspaces-anland6-rootfs"
-echo "       am start -a android.intent.action.VIEW -d '<url>'"
-
-# doctor 到这里就够了；默认路径继续往下打日志尾部。
+# doctor ends here; the default path continues with the log tail.
 [ "$_DOCTOR" = "1" ] && exit 0
 echo
 

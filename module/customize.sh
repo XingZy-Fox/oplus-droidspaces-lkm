@@ -1,16 +1,17 @@
-# customize.sh - 安装脚本（KernelSU 在解压 zip 后执行本文件）
+# customize.sh - installer (KernelSU runs it after unpacking the zip)
 #
-# 规范要求（KernelSU 文档 "Module guide"）：
-#   - 所有脚本用 MODDIR=${0%/*} 取自身目录，不要硬编码 /data/adb/modules/<id>
-#   - 只在这里做安装期决策；运行期逻辑放 service.sh
-#   - SKIPUNZIP=0 表示照常解压；置 1 则完全自己解压
+# KernelSU "Module guide" rules:
+#   - scripts derive their own directory with MODDIR=${0%/*}, never a hard-coded
+#     /data/adb/modules/<id>
+#   - install-time decisions only here; runtime logic belongs in service.sh
+#   - SKIPUNZIP=0 unpacks normally; 1 means we unpack everything ourselves
 #
-# 本模块不含 system/ 覆盖，也不需要 sepolicy.rule：
-# 它只是把若干 .ko 放进 ko/，由 service.sh 在 late_start 阶段按 KMI 加载。
+# This module has no system/ overlay and needs no sepolicy.rule: it only puts
+# a few .ko files into ko/, and service.sh loads them by KMI at late_start.
 
 SKIPUNZIP=0
 
-# 文案语言目录。安装期就按系统语言显示，国际用户不用看中文猜。
+# String language directory: follow the system language during install.
 # shellcheck source=i18n.sh
 [ -f "${MODPATH:-.}/i18n.sh" ] && . "${MODPATH:-.}/i18n.sh"
 [ -f "${0%/*}/i18n.sh" ] && . "${0%/*}/i18n.sh"
@@ -22,7 +23,7 @@ ui_print "  ${M_INSTALL_TAGLINE}"
 ui_print "*********************************"
 ui_print " "
 
-# 只支持 arm64：全部 .ko 都是 aarch64
+# arm64 only: every .ko is aarch64
 case "$(uname -m)" in
     aarch64|arm64) ;;
     *)
@@ -34,7 +35,7 @@ esac
 KREL=$(uname -r)
 ui_print "- ${M_KERNEL}: $KREL"
 
-# 提前告诉用户会选中哪个 KMI，装错包时一眼能看出来（见 issues/1）
+# Show which KMI will be selected so a wrong package is obvious (issues/1).
 major=$(echo "$KREL" | grep -oE '^[0-9]+[.][0-9]+')
 case "$major" in
     5.10) ui_print "- ${M_KERNEL_LINE}: 5.10 (Android 12 / 13)" ;;
@@ -50,16 +51,18 @@ ui_print "-                droidspaces_core: pids / cpu / uart_guard / devtmpfs 
 ui_print "- ${M_LOAD_STAGE}"
 
 # ---------------------------------------------------------------------------
-# 单 KMI 包的代际校验（5.10 / 5.15 各有两代共用同一个内核版本号）
+# Generation check for single-KMI packages (5.10 and 5.15 each have two
+# generations sharing one kernel version string)
 #
-# 5.10 上 android12-5.10 与 android13-5.10 的内核串都是 5.10.x，vermagic 只比到
-# 5.10 这一层（见 service.sh 的 ko_vermagic_ok），所以拿错包也会"装得上"。
-# 装错代的后果不是报错，而是模块在 namespace 路径上卡死（issue #1 的两位
-# 报告者都是拿了 android12 包装到出厂 API level=33 的 android13 设备上）。
+# On 5.10 both android12-5.10 and android13-5.10 report 5.10.x and vermagic only
+# compares down to 5.10 (see ko_vermagic_ok in service.sh), so the wrong package
+# still "installs". The result is not an error but a hang on the namespace path
+# (both issue #1 reporters had flashed an android12 package on an android13
+# device with factory API level 33).
 #
-# 判据用**出厂** API level（ro.board.first_api_level），不用会随 OTA 漂的
-# ro.build.version.release。全 KMI 包（ko/ 里有多代）不在这里校验，交给
-# service.sh 按同样的规则选。
+# The criterion is the FACTORY API level (ro.board.first_api_level), not the
+# OTA-dependent ro.build.version.release. A multi-generation package (several
+# entries in ko/) is checked by service.sh with the same rules instead.
 # ---------------------------------------------------------------------------
 pkg_android=""
 case "$(ls ko/*.ko 2>/dev/null | head -1)" in
@@ -82,7 +85,7 @@ case "$api" in
     35)    dev_android=android15 ;;
     36)    dev_android=android16 ;;
     37)    dev_android=android17 ;;
-    # 厂商有时把 first_api_level 写成 YYYYMM，按 2009 偏移折算
+    # Some vendors write first_api_level as YYYYMM; convert with a 2009 offset
     [0-9][0-9][0-9][0-9][0-9][0-9])
         dev_android=android$(( ${api:0:4} - 2009 )) ;;
 esac
@@ -103,17 +106,19 @@ ui_print "- ${M_HANG_REPORT}: /data/adb/droidspaces_lkm.d/hang-report.txt"
 ui_print "- ${M_STATUS_QUERY}"
 ui_print " "
 
-# description 保持仓库里的英文，不按系统语言改写。
+# description stays English as in the repo, never localised.
 #
-# 改写是安装时一次性的：之后用户换系统语言，模块页仍显示旧语言，看起来像
-# 「没识别到英文」。KernelSU 的模块列表是英文界面，描述统一用英文最稳。
-# 语言相关的只是安装过程的提示（走 i18n.sh）。
+# Localising it would be a one-shot install-time write: after a language change
+# the module page would still show the old language. KernelSU's module list is
+# an English UI, so keep the description English. Only install prompts are
+# localised (through i18n.sh).
 
 # ---------------------------------------------------------------------------
-# 显示路线（route）：auto / anland6 / desktop5
+# Display route (route): auto / anland6 / desktop5
 #
-# 老安装升级时优先保留原选择；没有旧配置且是 MTK 平台就弹音量键选项。
-# 管理器只拦 UI 层按键，这里读 evdev 原始事件；读不到不阻塞安装。
+# Upgrades keep the previous choice; a fresh install on MediaTek prompts with
+# the volume keys. The manager only intercepts UI-level keys, so this reads raw
+# evdev events; if none arrive the install is not blocked.
 # ---------------------------------------------------------------------------
 ROUTE_FILE="${MODPATH:-.}/route"
 ROUTE_OLD=/data/adb/modules/droidspaces_lkm/route
@@ -138,7 +143,7 @@ route_keytest() {
     command -v timeout >/dev/null 2>&1 || { echo none; return; }
     _out=$(timeout 8 getevent -ql 2>/dev/null | grep -m1 -E 'KEY_VOLUMEUP|KEY_VOLUMEDOWN|KEY_VOLUME')
     if [ -z "$_out" ]; then
-        # 兜底：逐个输入设备各听 1 秒
+        # Fallback: listen to each input device for one second
         for _d in /dev/input/event*; do
             [ -r "$_d" ] || continue
             _out=$(timeout 1 getevent -ql "$_d" 2>/dev/null | grep -m1 -E 'KEY_VOLUMEUP|KEY_VOLUMEDOWN|KEY_VOLUME')
@@ -178,21 +183,14 @@ fi
 printf '%s\n' "$ROUTE" > "$ROUTE_FILE" 2>/dev/null
 ui_print "- $(printf "$M_ROUTE_SET" "$ROUTE")"
 ui_print "- ${M_ROUTE_CHANGE}"
-ui_print "- ${M_PACKAGES}"
-ui_print "  5.x: https://github.com/misaka5202/Droidspaces-rootfs-Desktop-builder"
-ui_print "  6.x: https://github.com/misaka5202/droidspaces-anland6-rootfs"
 
 # ---------------------------------------------------------------------------
-# lkm/ 候选与安装时试加载
+# lkm/ candidate set and an install-time load attempt
 #
-# 按本机 KMI 从 ko/ 里挑一组候选放进 lkm/，试加载 droidspaces_core，
-# 依次尝试 ksud insmod → lkm/lkmloader → insmod。只报告结果，不阻断安装：
-# 开机时 service.sh 用同一套 KMI 逻辑会再试一次。
-#
-# lkm/ candidate set and an install-time load attempt. Candidates for this
-# device's KMI are copied to lkm/ and droidspaces_core is loaded via
-# ksud insmod, then lkm/lkmloader, then insmod. The result is reported but
-# never aborts the install: service.sh retries at boot with the same KMI logic.
+# Copy the candidates for the device's KMI from ko/ to lkm/ and try to load
+# droidspaces_core via ksud insmod, then lkm/lkmloader, then insmod. The result
+# is reported but never aborts the install: service.sh retries at boot with the
+# same KMI logic.
 # ---------------------------------------------------------------------------
 [ -f "$MODPATH/kmi.sh" ] && . "$MODPATH/kmi.sh"
 [ -f "$MODPATH/ko.sh" ] && . "$MODPATH/ko.sh"
@@ -204,9 +202,6 @@ if [ -n "$INSTALL_KMI" ] && [ -d "$MODPATH/ko" ]; then
     LKM_DIR="$MODPATH/lkm"
     rm -rf "$LKM_DIR"
     mkdir -p "$LKM_DIR"
-    # vkms 只在 Mali 平台有意义（Adreno 有原生 render node）；非 Mali 平台
-    # （典型是高通）直接不装到本机。
-    #
     # vkms only helps on Mali platforms (Adreno has a native render node);
     # skip installing it elsewhere (typically Qualcomm).
     _keep_vkms() {
@@ -231,7 +226,8 @@ if [ -n "$INSTALL_KMI" ] && [ -d "$MODPATH/ko" ]; then
         ui_print "- $M_LKM_ALREADY"
     else
         _ko="$LKM_DIR/droidspaces_core-$INSTALL_KMI.ko"
-        # 试加载前把 vermagic 改成本机 release；放不下就算了，照旧试。
+        # Rewrite vermagic to the running kernel's release before trying; if it
+        # does not fit, try with the packaged value anyway.
         type dsl_ko_vermagic_patch >/dev/null 2>&1 && dsl_ko_vermagic_patch "$_ko" 2>/dev/null
         _loaded=0
         if command -v ksud >/dev/null 2>&1; then

@@ -1,14 +1,15 @@
 #!/system/bin/sh
-# uninstall.sh - 卸载时执行
+# uninstall.sh - runs on uninstall
 #
-# 刻意不在这里 rmmod。
+# Deliberately no rmmod here.
 #
-# 这些模块提供的是 namespace / 文件系统 / 字符设备，内核里可能还有进程或
-# 容器正持有它们（比如某个容器进程的 nsproxy 指向模块创建的 nsproxy）。
-# 卸载模块会把那些结构体一起释放，内核随即在别人的上下文里访问已释放内存
-# —— 这是 panic，不是干净退出。
+# These modules provide namespaces, filesystems and character devices that
+# running processes or containers may still hold (a container's nsproxy can
+# point at one the module created). Unloading frees those structures while the
+# kernel still uses them from another context - a panic, not a clean exit.
 #
-# 所以模块驻留到下次重启；重启后模块目录已消失，自然不会再加载。
+# The modules stay resident until the next reboot; the module directory is
+# gone by then, so nothing loads them again.
 
 rm -rf /data/adb/droidspaces_lkm.d
 rm -f /data/adb/droidspaces_lkm.log /data/adb/droidspaces_lkm.log.old
