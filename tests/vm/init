@@ -71,7 +71,7 @@ if [ -f /no-memfd-policy ]; then
         ( sleep 120
           if kill -0 "$_ip" 2>/dev/null; then
               echo 'IPC WATCHDOG: dumping blocked tasks'
-              echo w > /proc/sysrq-trigger
+              echo t > /proc/sysrq-trigger
               sleep 5
               kill -9 "$_ip"
           fi ) &
