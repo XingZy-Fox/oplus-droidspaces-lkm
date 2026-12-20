@@ -252,7 +252,9 @@ sh /data/adb/modules/droidspaces_lkm/action.sh doctor  # 一屏式状态
 |---|---|
 | `droidspaces-lkm-arm64-<version>.zip` | Android 12 - 16 / 5.10、5.15、6.1、6.6、6.12（7 个 KMI） |
 
-`droidspaces-lkm-arm64-<version>.zip` 是**合并包**，里面包含全部 7 个 KMI 的产物，开机按内核版本 + `ro.board.first_api_level` 自动选对应那一份。`vkms` 也在其中，但安装时在非 Mali 平台（例如高通，Adreno 有原生 render node）会直接跳过；Mali 平台仍可用 `enable_vkms` 文件手动启用。
+`droidspaces-lkm-arm64-<version>.zip` 是**合并包**，里面包含全部 7 个 KMI 的产物，开机按内核版本 + `ro.board.first_api_level` 自动选对应那一份。`vkms` 也在其中，但安装时在非 Mali 平台（例如高通，Adreno 有原生 render node）会直接跳过；Mali 平台仍可用 `enable_vkms` 文件手动启用。发布产物里还有每个模块的全 KMI
+zip（`droidspaces_core`、`mali_nsfix`、`vkms`），给不用 KernelSU、直接
+`insmod` 的场景。
 
 > [!CAUTION]
 > **仅 arm64。** 非 GKI 内核、非 ARM64 设备不受支持。
@@ -748,7 +750,6 @@ src/
 - [lkm4ctr](https://github.com/cyanmint/lkm4ctr) — 命名空间模块
 - [droidspaces-6.12-pmb110](https://github.com/ai-luo2006/droidspaces-6.12-pmb110) — devtmpfs / macvlan / ip6nat / pids 实现
 - [susfs4ksu-lkm](https://github.com/inforcqb/susfs4ksu-lkm) — 发布模式参考
-- [HooKern](https://github.com/Dere3046/HooKern) —— 内核 hook 库，`src/hk/` 由它适配而来
 
 > [!CAUTION]
 > **免责声明**：加载内核模块等同于以最高权限执行内核代码。仅在你能接受设备

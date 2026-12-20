@@ -467,6 +467,18 @@ jobs:
           echo "=== 主包内容 / main package contents ==="
           unzip -l "$MAIN_ZIP"
 
+          # 每个模块再来一个全 KMI zip，方便不用 KernelSU 模块、直接手动
+          # insmod 的人取用。它们和主包一样进 dist，release.yml 会一并上传。
+          #
+          # One all-KMI zip per module for manual insmod users. They land in
+          # dist like the main package and release.yml uploads them too.
+          for _m in droidspaces_core mali_nsfix vkms; do
+            _mz="$GITHUB_WORKSPACE/dist/${_m}-arm64${VERSUF}.zip"
+            ( cd "$STAGE/ko" && zip -qr1 "$_mz" ${_m}-*.ko )
+            echo "=== ${_m} (all KMIs) ==="
+            unzip -l "$_mz" | tail -2
+          done
+
           _msz=$(wc -c < "$MAIN_ZIP")
           echo "main package: $_msz B"
           if [ "$_msz" -gt 15728640 ]; then

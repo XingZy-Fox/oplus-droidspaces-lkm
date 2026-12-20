@@ -40,6 +40,8 @@ documented there as well.
 
 ### Changed
 
+- Release assets include one all-KMI zip per module (`droidspaces_core`,
+  `mali_nsfix`, `vkms`) next to the main package.
 - One package again: `vkms` is bundled with the rest and the installer skips it
   on non-Mali platforms (e.g. Qualcomm). Mali users can still enable it with
   `enable_vkms`. The separate `droidspaces-lkm-vkms` zip is gone.
