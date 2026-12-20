@@ -26,7 +26,7 @@ HFILES := hk/hk.o hk/hk_ptr.o hk/hk_patch.o hk/hk_inline.o \
 LKM4CTR := lkm4ctr
 
 LKM4CTR_GLUE_OBJS := \
-	$(LKM4CTR)/glue/vendor_kernel_trim_symbols.o \
+	$(LKM4CTR)/glue/droid_trim_symbols.o \
 	$(LKM4CTR)/glue/lkm4ctr_main.o \
 	$(LKM4CTR)/glue/lkm4ctr_log.o \
 	$(LKM4CTR)/glue/lkm4ctr_diagfs.o \

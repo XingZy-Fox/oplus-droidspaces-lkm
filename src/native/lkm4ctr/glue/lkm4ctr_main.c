@@ -6,7 +6,7 @@
 #include "lkm4ctr_log.h"
 #include "shadow_hook.h"
 
-int vns_trim_symbols_init(void);
+int droid_trim_symbols_init(void);
 int vns_ovl_vfs_compat_resolve(void);
 int vendor_kernel_init(void);
 int vendor_kernel_module_exit(void);
@@ -46,7 +46,7 @@ static int __init lkm4ctr_init(void)
 	 * shadow_hijack_init() 之后解析 —— 那一步才建立起 kallsyms 查询机制。
 	 * 解析失败不阻断加载：这两个符号都有降级路径。
 	 */
-	vns_trim_symbols_init();
+	droid_trim_symbols_init();
 
 	/*
 	 * 解析 VFS 兼容清单里的符号。
