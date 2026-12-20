@@ -659,6 +659,7 @@ void vns_retire_mq_sysctls(struct ipc_namespace *ns);
 bool vns_setup_ipc_sysctls(struct ipc_namespace *ns);
 void vns_retire_ipc_sysctls(struct ipc_namespace *ns);
 int vns_set_cred_ucounts(struct cred *new);
+void vns_ucounts_nproc_transfer(struct ucounts *from, struct ucounts *to);
 struct cred *vns_prepare_creds(void);
 int vns_commit_creds(struct cred *new);
 bool vns_file_ns_capable(const struct file *file, struct user_namespace *ns,

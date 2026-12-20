@@ -867,6 +867,32 @@ struct ucounts *get_ucounts(struct ucounts *ucounts)
 #endif
 #endif
 
+/*
+ * Move one task's RLIMIT_NPROC charge between ucounts objects.
+ *
+ * copy_creds() charges every new task to its credentials' ucounts, and
+ * commit_creds() moves that charge whenever the user namespace or uid changes.
+ * A vendored user namespace is attached to a task outside either path (the
+ * clone hook edits task->cred directly), so the charge has to be moved by
+ * hand or release_task() later decrements an ucounts that never got it.
+ * Both halves must resolve to the real kernel functions: with either stub
+ * active the pair would not balance, so do nothing instead.
+ */
+void vns_ucounts_nproc_transfer(struct ucounts *from, struct ucounts *to)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	if (!from || !to || from == to)
+		return;
+	if (!r_inc_rlimit_ucounts || !r_dec_rlimit_ucounts)
+		return;
+	r_inc_rlimit_ucounts(to, UCOUNT_RLIMIT_NPROC, 1);
+	r_dec_rlimit_ucounts(from, UCOUNT_RLIMIT_NPROC, 1);
+#else
+	(void)from;
+	(void)to;
+#endif
+}
+
 /* ---- ipc/accounting/time ----------------------------------------------- */
 
 /*

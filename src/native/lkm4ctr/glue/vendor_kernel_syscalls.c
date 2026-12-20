@@ -168,6 +168,21 @@ static long vendor_kernel_hook_unshare(const struct pt_regs *regs)
 		ret = vns_unshare_userns(vns_flags, &new_cred);
 		if (ret)
 			return ret;
+		/*
+		 * ksys_unshare() moves the new credentials onto the ucounts
+		 * of the freshly created user namespace before commit_creds()
+		 * installs them; commit_creds() then shifts this task's
+		 * RLIMIT_NPROC charge from the old to the new ucounts because
+		 * the user namespace changed. Skipping this leaves the task's
+		 * +1 charge on the old ucounts while its credentials point at
+		 * the new, still-zero one, and release_task() later underflows
+		 * it (kernel/ucount.c dec_rlimit_ucounts WARNING).
+		 */
+		ret = vns_set_cred_ucounts(new_cred);
+		if (ret) {
+			put_cred(new_cred);
+			return ret;
+		}
 	}
 
 	/*
@@ -403,12 +418,28 @@ static int vendor_kernel_hook_copy_namespaces(
 		return err;
 
 	if (vns_flags & CLONE_NEWUSER) {
+		struct ucounts *old_ucounts;
+
 		err = vns_user_ns_cred_get(task->cred);
 		if (err)
 			return err;
+		old_ucounts = task->cred->ucounts;
 		err = vns_create_user_ns((struct cred *)task->cred);
 		if (err)
 			return err;
+		/*
+		 * copy_creds() already charged this child's RLIMIT_NPROC slot
+		 * to the credentials' pre-existing ucounts. Now that the
+		 * vendored user namespace is attached, move that charge to
+		 * the ucounts belonging to (new user_ns, uid) -- the shift
+		 * commit_creds() performs for a user namespace change, except
+		 * that a freshly cloned task's credentials are installed
+		 * directly, without commit_creds().
+		 */
+		err = vns_set_cred_ucounts((struct cred *)task->cred);
+		if (err)
+			return err;
+		vns_ucounts_nproc_transfer(old_ucounts, task->cred->ucounts);
 	}
 
 	new_nsproxy = vns_copy_namespaces(vns_flags, task);
