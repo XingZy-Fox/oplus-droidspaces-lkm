@@ -39,7 +39,7 @@ LKM4CTR_GLUE_OBJS := \
 	$(LKM4CTR)/glue/vendor_kernel_ipc_syscalls.o \
 	$(LKM4CTR)/glue/vendor_kernel_ipc_mount.o \
 	$(LKM4CTR)/glue/vendor_kernel_ipc_compat.o \
-	$(LKM4CTR)/glue/vendor_kernel_ipc_callbacks.o \
+	$(LKM4CTR)/glue/droid_ipc_callbacks.o \
 	$(LKM4CTR)/glue/vendor_kernel_module.o \
 	$(LKM4CTR)/glue/vendor_kernel_nsfs_lifecycle.o \
 	$(LKM4CTR)/glue/vendor_kernel_syscalls.o \
