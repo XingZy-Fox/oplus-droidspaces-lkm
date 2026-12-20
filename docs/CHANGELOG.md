@@ -6,7 +6,7 @@ This is the English changelog. The Chinese changelog is
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md). Version numbering rationale is
 documented there as well.
 
-## Unreleased
+## 0.1.30 - 2026-12-21
 
 ### Added
 
@@ -83,6 +83,14 @@ documented there as well.
   blacklisted. QEMU's required module set is now `droidspaces_core`.
 - Packaging enforces the size gates: one KMI's compressed set ≤ 2 MB and the
   combined package ≤ 15 MB.
+- **One module zip for every KMI, with debug info stripped.** `llvm-strip -g`
+  now runs on every built `.ko`, keeping `.symtab` so `nm -u` / `readelf`
+  audits still work (`LKM_KEEP_DBG=1` saves `.ko.debug` copies). The combined
+  `droidspaces-lkm-arm64-v0.1.30.zip` dropped from tens of MB to roughly 1 MB
+  (`devtmpfs_lkm.ko`: 1,294,032 B -> 186,536 B), so the per-KMI split zips are
+  gone: one zip contains every KMI and `service.sh` picks by `osrelease` at
+  boot. CI now fails a KMI whose `.ko` exceeds 4 MiB, which means stripping did
+  not run.
 
 ### Removed
 
@@ -118,6 +126,12 @@ documented there as well.
 - Docs: `docs/KMI-COVERAGE.md` now describes the one-binary-per-KMI plus fallback-table model, and both READMEs gained a `12.2 Source layout` section.
 - QEMU boot verified on all seven KMIs: every required module loads, hook targets resolve or degrade cleanly, and `ABI-SUMMARY` reports `mismatch=0`.
 
+### Docs
+
+- English docs are `*.md`, Chinese docs are `*.zh-CN.md`, each pair with a
+  matching heading structure and a language switcher at the top.
+- Workflows: unified formatting and bilingual comments; no behaviour change.
+
 ### Refactor notes (2026-12-19)
 
 - Recurring issue classes: missing kernel exports (#2/#3/#4), a wrong KMI
@@ -134,25 +148,6 @@ documented there as well.
   such call needs `__nocfi`.
 - Runtime symbol resolution has three paths: a kallsyms walk, an install-time
   `/proc/kallsyms` address, and a throw-away kprobe on the symbol.
-
-## 0.1.30 - 2026-12-19
-
-### Changed
-
-**One module zip for every KMI, with debug info stripped.** `llvm-strip -g`
-now runs on every built `.ko`, keeping `.symtab` so `nm -u` / `readelf` audits
-still work (`LKM_KEEP_DBG=1` saves `.ko.debug` copies). The combined
-`droidspaces-lkm-arm64-v0.1.30.zip` dropped from tens of MB to roughly 1 MB
-(`devtmpfs_lkm.ko`: 1,294,032 B -> 186,536 B), so the per-KMI split zips are
-gone: one zip contains every KMI and `service.sh` picks by `osrelease` at boot.
-CI now fails a KMI whose `.ko` exceeds 4 MiB, which means stripping did not
-run.
-
-### Docs
-
-- English docs are `*.md`, Chinese docs are `*.zh-CN.md`, each pair with a
-  matching heading structure and a language switcher at the top.
-- Workflows: unified formatting and bilingual comments; no behaviour change.
 
 ## 0.1.29 - 2026-11-21
 

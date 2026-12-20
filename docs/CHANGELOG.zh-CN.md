@@ -15,7 +15,7 @@
 `10001`–`10003` 这种小数字；如果新版本还用 `100`，KernelSU 更新器会认为
 100 < 10003 而不推送更新。日期编码天然单调递增，不会再因为版本号重置而倒退。
 
-## 未发布
+## v0.1.30 - 2026-12-21
 
 ### 新增
 
@@ -72,6 +72,13 @@
   `component_blacklist`。core 整体装不上时先试 `lkm4ctr-lite`，再带
   `component_blacklist=lkm4ctr` 重试 core。QEMU 必需模块集改为 `droidspaces_core`。
 - 打包增加体积门槛：单个 KMI 的压缩包 ≤ 2 MB，合并包 ≤ 15 MB。
+- **只出一个全 KMI 模块包，并去掉调试信息。** 每个 `.ko` 构建后都跑
+  `llvm-strip -g`，保留 `.symtab` 以便 `nm -u` / `readelf` 审计
+  （`LKM_KEEP_DBG=1` 会另存 `.ko.debug`）。合并包
+  `droidspaces-lkm-arm64-v0.1.30.zip` 从数十 MB 降到约 1 MB
+  （`devtmpfs_lkm.ko`：1,294,032 B → 186,536 B），因此取消按 KMI 拆分的单包：
+  一个 zip 内含全部 KMI，开机由 `service.sh` 按 `osrelease` 选择。
+  CI 新增体积门禁：任一 `.ko` 超过 4 MiB 即判失败，说明 strip 没有执行。
 - QEMU 启动验证覆盖全部 7 个 KMI：必需模块全部加载，钩子目标解析或干净降级，`ABI-SUMMARY` 每项 `mismatch=0`。
 
 ### 移除
@@ -94,6 +101,12 @@
 - 两份 README、安装器文案与 19 个 WebUI locale 文件中关于已移除显示路线页的残留；
   统一改为指向 `action.sh route` / `module/route`，并删除不再使用的 WebUI locale 键。
 
+### 文档
+
+- 英文文档统一为 `*.md`，中文文档统一为 `*.zh-CN.md`，配对文件标题结构一致，
+  并在开头带语言切换。
+- Workflow：统一格式与中英对照注释，行为不变。
+
 ### 重构记录（2026-12-19）
 
 - issue 里反复出现的类型：内核缺导出（#2/#3/#4）、KMI 代际装错（#1）、运行期解析
@@ -106,24 +119,6 @@
   `register_filesystem`、`kallsyms_lookup_name`），这类调用必须标 `__nocfi`。
 - 运行期符号解析有三条路径：kallsyms 遍历、安装期 `/proc/kallsyms` 地址、
   对目标符号下一次一次性 kprobe。
-
-## v0.1.30
-
-### 变更
-
-**只出一个全 KMI 模块包，并去掉调试信息。** 每个 `.ko` 构建后都跑
-`llvm-strip -g`，保留 `.symtab` 以便 `nm -u` / `readelf` 审计
-（`LKM_KEEP_DBG=1` 会另存 `.ko.debug`）。合并包
-`droidspaces-lkm-arm64-v0.1.30.zip` 从数十 MB 降到约 1 MB
-（`devtmpfs_lkm.ko`：1,294,032 B → 186,536 B），因此取消按 KMI 拆分的单包：
-一个 zip 内含全部 KMI，开机由 `service.sh` 按 `osrelease` 选择。
-CI 新增体积门禁：任一 `.ko` 超过 4 MiB 即判失败，说明 strip 没有执行。
-
-### 文档
-
-- 英文文档统一为 `*.md`，中文文档统一为 `*.zh-CN.md`，配对文件标题结构一致，
-  并在开头带语言切换。
-- Workflow：统一格式与中英对照注释，行为不变。
 
 ## v0.1.29
 
