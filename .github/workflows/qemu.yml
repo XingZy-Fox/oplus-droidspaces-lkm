@@ -243,6 +243,8 @@ jobs:
           # The cross-KMI job reads the target kernel's vermagic from here.
           for _f in "$GITHUB_WORKSPACE"/out/*.ko; do
             cp "$_f" "$GITHUB_WORKSPACE/qemu-out/vermagic-ref.ko"
+          # The functional VM job reuses this core module instead of rebuilding.
+          cp "$GITHUB_WORKSPACE/out/droidspaces_core-$KMI.ko" "$GITHUB_WORKSPACE/qemu-out/" 2>/dev/null || true
             break
           done
 
@@ -394,6 +396,43 @@ jobs:
   # is the first real test of the single-binary target: the code was built
   # against another KMI's headers and relies on the ds_abi self-check.
   # ---------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # tests/vm functional suite
+  #
+  # Reuses the Image and droidspaces_core already built above, boots them in a
+  # Debian container and runs the namespace / IPC / mqueue / pid tests.
+  # ---------------------------------------------------------------------------
+  vm-tests:
+    name: Functional VM tests
+    needs: build-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download boot inputs
+        uses: actions/download-artifact@v8
+        with:
+          name: qemu-${{ inputs.kmi }}
+          path: qemu-out
+
+      - name: Run tests/vm
+        run: |
+          set -euo pipefail
+          DS_VM_KERNEL=qemu-out/Image \
+          DS_VM_MODULE=qemu-out/droidspaces_core-${{ inputs.kmi }}.ko \
+          DS_VM_LOG_DIR=out/vm \
+          sh tests/vm/run.sh
+
+      - name: Upload VM log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vm-log-${{ inputs.kmi }}
+          path: out/vm/
+          if-no-files-found: warn
+
   build-cross:
     name: Build ${{ inputs.cross_from }} modules, retarget to ${{ inputs.kmi }}
     needs: build-image

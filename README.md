@@ -822,6 +822,19 @@ falls back to the per-KMI table in `src/abi/fallback.c` - see
 
 ---
 
+### 12.3 Tests
+
+| Path | What it covers | How it runs |
+|---|---|---|
+| `tests/abi/test_check.py` | ABI constraint failures on synthetic BTF | `scripts/ci_static_check.sh` (when `cc` exists) |
+| `tests/module/test_ko.py` | `module/ko.sh` vermagic read/rewrite | `python3 tests/module/test_ko.py` |
+| `tests/vm/` | functional QEMU tests: namespaces, IPC, mqueue, pid lifetimes, devtmpfs, userns | `qemu.yml`'s `vm-tests` job, or `sh tests/vm/run.sh` with `DS_VM_KERNEL` / `DS_VM_MODULE` |
+| `tests/device/` | on-device user namespace checks | manual, on a matching device |
+
+The old `netfilter`, `oplus-pidref` and `gki` suites were removed: they need
+nf_tables (not in GKI), a recorded vendor ELF, or the deleted
+`gki-targets.json`.
+
 ## 13. Sources and licensing
 
 This project does not reimplement kernel functionality; everything is ported or

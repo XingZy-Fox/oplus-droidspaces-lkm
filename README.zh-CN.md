@@ -721,6 +721,18 @@ src/
 
 ---
 
+### 12.3 测试
+
+| 路径 | 覆盖内容 | 运行方式 |
+|---|---|---|
+| `tests/abi/test_check.py` | 合成 BTF 上的 ABI 约束失败路径 | `scripts/ci_static_check.sh`（有 `cc` 时） |
+| `tests/module/test_ko.py` | `module/ko.sh` 的 vermagic 读取/改写 | `python3 tests/module/test_ko.py` |
+| `tests/vm/` | QEMU 功能测试：namespace、IPC、mqueue、pid 生命周期、devtmpfs、userns | `qemu.yml` 的 `vm-tests` job，或带 `DS_VM_KERNEL` / `DS_VM_MODULE` 跑 `sh tests/vm/run.sh` |
+| `tests/device/` | 真机 user namespace 检查 | 手动，在匹配的设备上 |
+
+旧的 `netfilter`、`oplus-pidref`、`gki` 套件已删除：它们需要 GKI 没有的
+nf_tables、设备 vendor ELF，或已删除的 `gki-targets.json`。
+
 ## 13. 源码与许可证
 
 本项目**不重新实现**内核功能，全部为移植与适配：
