@@ -1,73 +1,73 @@
 #!/system/bin/sh
-# service.sh - late_start 阶段加载模块
+# service.sh - load modules in the late_start stage
 #
-# 按 KernelSU 文档，service.sh 在 late_start service 阶段执行，非阻塞，
-# 是"跑开机脚本"的推荐阶段。本模块只往内核里 insmod，不碰系统分区，
-# 因此不需要 post-fs-data.sh（那个阶段是阻塞的，能不用就不用）。
+# Per KernelSU docs, service.sh runs in the late_start service stage, non-blocking,
+# and is the recommended stage for boot scripts. This module only insmods into the kernel and never touches system partitions,
+# so post-fs-data.sh is not needed (that stage is blocking; avoid it when possible).
 #
-# 目录约定（打包时生成）：
-#   ko/<模块名>-<kmi>.ko
+# Directory convention (generated at packaging time):
+#   ko/<module-name>-<kmi>.ko
 #
-# MODDIR 用规范写法取，不硬编码 /data/adb/modules/droidspaces_lkm。
+# MODDIR is derived canonically, not hardcoded to /data/adb/modules/droidspaces_lkm.
 
-# ---- 以下为各模块的加载顺序与原因 ----
-# 加载顺序有讲究:
-#   1) lkm4ctr          - PID/UTS/IPC namespace, Droidspaces 的硬性前提
-#   2) droidspaces_core - devtmpfs + IPv6 NAT + macvlan + pids/cpu/uart_guard 组件
-#   3) vkms             - 虚拟 DRM 设备, 提供 /dev/dri/renderD128
-#   4) mali_nsfix       - Mali GPU context 的 PID 命名空间修复
+# ---- Load order of each module and why ----
+# Load order matters:
+#   1) lkm4ctr          - PID/UTS/IPC namespaces, a hard prerequisite for Droidspaces
+#   2) droidspaces_core - devtmpfs + IPv6 NAT + macvlan + pids/cpu/uart_guard components
+#   3) vkms             - virtual DRM device, provides /dev/dri/renderD128
+#   4) mali_nsfix       - PID namespace fix for Mali GPU contexts
 #
-# vkms 的定位（2026-11 实测后修正）
+# Role of vkms (revised after measurement)
 # ---------------------------------
-# 原先认为 vkms 是 anland / wayland 桌面的前提：Hyprland 和 KWin 的 Wayland
-# 后端要一个能 gbm_create_device() 的 DRM render node，而厂商内核没开
-# CONFIG_DRM_VGEM / CONFIG_DRM_VKMS，只有 card0（display controller）。
+# It was previously assumed that vkms was a prerequisite for anland / Wayland
+# desktops: the Wayland backends of Hyprland and KWin need a DRM render node
+# that can gbm_create_device(), but vendor kernels don't enable CONFIG_DRM_VGEM / CONFIG_DRM_VKMS, only card0 (the display controller).
 #
-# 实测（OPPO PHZ110 / MT6989 / 6.1.157）推翻了这个前提：卸掉 vkms 之后，
-# /dev/dri/renderD128 消失，GL 客户端仍然渲染成功并正常上屏；合成器
-# waylandbridge 映射的是 libGLES_mali.so、打开的是 /dev/mali0，
-# /dev/dri/renderD128 的 fd 数是 0 —— 它从来没被打开过。
+# Measurement on a vendor kernel overturned that assumption: after removing vkms,
+# /dev/dri/renderD128 disappeared, yet GL clients still rendered and presented
+# correctly; the compositor waylandbridge maps libGLES_mali.so and opens /dev/mali0,
+# and the fd count for /dev/dri/renderD128 was 0 - it was never opened.
 #
-# 所以 Mali 平台（有 /dev/mali0 或 mali_kbase）不再加载 vkms，见下方平台
-# 判定段。非 Mali 且没有 render node 的平台仍然加载，那是它还有意义的地方。
+# So Mali platforms (with /dev/mali0 or mali_kbase) no longer load vkms; see the
+# platform detection section below. Non-Mali platforms without a render node still load it, which is where it still makes sense.
 #
-# 为什么是 vkms 而不是 vgem: Mesa 的 GBM 后端按 DRM driver 名字找 dri
-# 驱动, 有 vkms_dri.so 却**没有** vgem_dri.so。用 vgem 时 Hyprland 停在
+# Why vkms and not vgem: the GBM backend of Mesa looks up the dri driver by DRM
+# driver name; vkms_dri.so exists but vgem_dri.so does **not**. With vgem, Hyprland gets stuck at
 #     openRenderNode got drm device /dev/dri/renderD128
 #     CRIT: Couldn't open a gbm device   (OpenGL.cpp:351)
 #
-# 本仓库对 vkms 打了一个补丁: 上游 driver_features 只有
-# MODESET|ATOMIC|GEM, 不建 render node; 加上 DRIVER_RENDER 后才会生成
-# /dev/dri/renderD128。补丁见 scripts/patch_vkms_debugfs.py（同一处改的是
-# 上游 drm_crtc_add_crc_entry 依赖 DEBUG_FS 的问题）。
+# This repo patches vkms: upstream driver_features is only
+# MODESET|ATOMIC|GEM, which does not create a render node; adding DRIVER_RENDER
+# makes it create /dev/dri/renderD128. See scripts/patch_vkms_debugfs.py (the same
+# patch also fixes the upstream drm_crtc_add_crc_entry dependency on DEBUG_FS).
 #
-# 注意 vkms 背后没有 GPU：它提供的 render node 上 Mesa 只能落回 llvmpipe
-# （CPU 软件渲染）。因此它不该被当作「mali_nsfix 失败时的性能 fallback」——
-# 那条路会把用户静默降级到软件渲染，界面上看不出异常。
+# Note that vkms has no GPU behind it: Mesa can only fall back to llvmpipe
+# (CPU software rendering) on the render node it provides. So it should not be treated as a "performance fallback when mali_nsfix fails" -
+# that path silently downgrades the user to software rendering with no visible anomaly in the UI.
 #
-# droidspaces_core 的 devtmpfs 组件必须带 devtmpfs_probe=2:
-#   默认 probe=0 会启动 kthread 并安装 device_add/device_del inline hook,
-#   那套代码会改写内核只读段。实测在开机阶段用默认参数加载会导致卡开机。
-#   probe=2 只注册文件系统, 不碰 hook —— 这正是 Droidspaces 需要的全部,
-#   因为它只检查 /proc/filesystems 里有没有 devtmpfs。
+# The devtmpfs component of droidspaces_core must use devtmpfs_probe=2:
+#   the default probe=0 starts a kthread and installs device_add/device_del inline hooks,
+#   and that code rewrites kernel read-only sections. Loading with the default parameters during boot has been measured to cause boot hangs.
+#   probe=2 only registers the filesystem and does not touch hooks - which is all Droidspaces needs,
+#   since it only checks /proc/filesystems for devtmpfs.
 
 MODDIR=${0%/*}
-# 模块目录的绝对路径。多处需要判断模块目录下的开关文件（enable_vkms /
-# disable_pids / disable_cpu），而 $0 可能以相对路径传入，所以固定成绝对值。
+# Absolute path of the module directory. Several places check switch files under
+# the module directory (enable_vkms / disable_pids / disable_cpu), and $0 may be passed as a relative path, so pin it to an absolute value.
 DSM_DIR="/data/adb/modules/droidspaces_lkm"
 [ "$MODDIR" = "$0" ] && MODDIR=.
 # ---------------------------------------------------------------------------
-# 日志：三处同时落
+# Logging: written to all sinks at once
 #
-# 为什么不能只写 /data/local/tmp：
-#   KernelSU 的 bugreport 只抓 /data/adb 的**文件名列表**（ls -l），
-#   /data/local/tmp 根本不抓；dmesg 才是按内容导出进 bootlog.tar.gz 的。
-#   所以日志必须同时进 kernel log，否则用户报上来的报告里一行都看不到。
+# Why not only /data/local/tmp:
+#   KernelSU's bugreport only captures the **file name listing** of /data/adb (ls -l),
+#   it does not capture /data/local/tmp at all; dmesg is what gets exported by content into bootlog.tar.gz.
+#   So logs must also go to the kernel log, otherwise nothing shows up in a user-submitted report.
 #
-#   /data/adb/droidspaces_lkm.log   持久化，跨重启保留，可 adb pull
-#   /dev/kmsg                      进 dmesg，被 bugreport 按内容抓走
+#   /data/adb/droidspaces_lkm.log   persistent, survives reboots, can adb pull
+#   /dev/kmsg                      goes to dmesg, captured by content in bugreport
 #
-# 不截断而是轮转：卡开机重启后，上一次的证据必须还在。
+# Rotate instead of truncate: after a boot hang and reboot the previous evidence must still be there.
 # ---------------------------------------------------------------------------
 STATE_DIR=/data/adb/droidspaces_lkm.d
 LOG=/data/adb/droidspaces_lkm.log
@@ -77,7 +77,7 @@ HANG=$STATE_DIR/hang-report.txt
 mkdir -p "$STATE_DIR" 2>/dev/null
 chmod 755 "$STATE_DIR" 2>/dev/null
 
-# 超过 256KB 就轮转一份，避免长期占空间
+# Rotate once past 256KB to avoid unbounded growth
 if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 262144 ]; then
     mv -f "$LOG" "$LOG.old" 2>/dev/null
 fi
@@ -86,28 +86,28 @@ dlog() {
     _line="[$(date '+%m-%d %H:%M:%S')] $*"
     printf '%s
 ' "$_line" >> "$LOG" 2>/dev/null
-    # 进 kernel log，bugreport 就是从这里按内容导出的
+# Also goes to the kernel log, which is where bugreport exports it from
     printf '<6>droidspaces_lkm: %s
 ' "$*" > /dev/kmsg 2>/dev/null
-    # 必须返回 0：dlog 被用在 `test && dlog ... || dlog ...` 里，
-    # /dev/kmsg 不可写时返回非 0 会把成功误报成失败
+# Must return 0: dlog is used in `test && dlog ... || dlog ...`, and a
+# non-zero return when /dev/kmsg is not writable would report success as failure
     return 0
 }
 
-# 文案语言目录：必须在任何中文输出之前 source（dlog 里的人读部分按系统语言）。
-# [OK]/[FAIL]/[MISS] 这类标记与符号名不翻译。
+# Message language catalog: must be sourced before any localized output
+# (the human-readable part of dlog follows the system language). [OK]/[FAIL]/[MISS] tags and symbol names are not translated.
 [ -f "$MODDIR/i18n.sh" ] && . "$MODDIR/i18n.sh"
 
 dlog "=== Droidspaces LKM ==="
 dlog "kernel: $(uname -r)"
 dlog "moddir: $MODDIR"
 
-# 从内核版本推导 KMI 标签, 例如 android14-6.1
+# Derive the KMI tag from the kernel version, e.g. android14-6.1
 # 6.1.157-android14-11-o-g... -> android14-6.1
 #
-# 推导逻辑在 kmi.sh 里：安装器 customize.sh 也要用同一份（它按同一个
-# 标签选 lkm/ 候选并试加载）。两份实现分叉时会出现「安装时按 A 选、
-# 开机时按 B 加载」这种谁也不报错的错配。
+# The derivation logic lives in kmi.sh: the installer customize.sh uses the same
+# copy (it selects lkm/ candidates by the same tag and tries to load them). When the two implementations diverge you get a mismatch where "install picks A,
+# boot loads B" and nothing reports an error.
 #
 # The derivation lives in kmi.sh: customize.sh uses the same function to pick
 # the lkm/ candidates it tries to load. Two copies would drift apart silently.
@@ -119,14 +119,14 @@ dlog "kmi:     ${KMI:-unknown}"
 
 
 # ---------------------------------------------------------------------------
-# 显示路线（route）：auto / anland6 / desktop5
+# Display route: auto / anland6 / desktop5
 #
-#   auto      现状：Mali 自动装 mali_nsfix；vkms 仅 enable_vkms 存在时装
-#   anland6   Anland 6.x / waylandbridge：装 mali_nsfix，强制不装 vkms
-#   desktop5  自带标准合成器的桌面（Anland 5.x 路线）：Mali 强制装 vkms，
-#             不装 mali_nsfix；高通不装 vkms（Adreno 有原生 render node）
+#   auto      current behavior: on Mali, mali_nsfix is installed automatically; vkms is loaded only when enable_vkms exists
+#   anland6   Anland 6.x / waylandbridge: installs mali_nsfix, forces vkms off
+#   desktop5  desktop with its own standard compositor (Anland 5.x route): on Mali forces vkms on,
+#             does not install mali_nsfix; on Qualcomm no vkms (Adreno has a native render node)
 #
-# 配置文件 module/route 由安装器写入；老安装缺失时回落 auto。
+# The module/route config file is written by the installer; falls back to auto when missing on old installs.
 # ---------------------------------------------------------------------------
 ROUTE=$(cat "$MODDIR/route" 2>/dev/null)
 case "$ROUTE" in
@@ -139,26 +139,26 @@ esac
 dlog "route:   $ROUTE"
 
 # ---------------------------------------------------------------------------
-# 逐模块加载开关（ko_switch）
+# Per-module load switches (ko_switch)
 #
-# 文件 $MODDIR/ko_switch 手动维护（每行一条 <name>=<0|1>）。
-# 可用 DSL_KO_SWITCH 覆盖，CI 拿 fixture 测解析逻辑 —— 与 action.sh 里的
-# DSL_KERNEL_CONFIG 同模式。
+# The file $MODDIR/ko_switch is maintained by hand (one <name>=<0|1> per line).
+# Can be overridden with DSL_KO_SWITCH; CI tests the parsing logic with fixtures -
+# the same pattern as DSL_KERNEL_CONFIG in action.sh.
 #
-# 优先级（从高到低）：
-#   1. ko_switch 里的显式值（1=加载 / 0=不加载）
-#   2. 旧的单文件开关（disable_pids / disable_cpu /
-#      disable_mali / enable_vkms / mali_nsfix_dryrun）—— 向后兼容，仅在
-#      ko_switch 没有该键时生效
-#   3. route 逻辑与各模块默认（默认都加载）
+# Priority (high to low):
+#   1. explicit value in ko_switch (1=load / 0=do not load)
+#   2. legacy single-file switches (disable_pids / disable_cpu /
+#      disable_mali / enable_vkms / mali_nsfix_dryrun) - backward compatible, only
+#      effective when ko_switch has no such key
+#   3. route logic and per-module defaults (all loaded by default)
 #
-# 文件缺失 / 为空 / 全畸形 = 全部走默认，启动不受任何影响。未知模块名、值
-# 不是 0/1、缺 = 的行一律忽略并 WARN 一次，绝不因为一行坏数据把别的模块带崩。
+# Missing / empty / all-malformed file = everything uses defaults, boot is unaffected. Unknown module names, values
+# that are not 0/1, and lines missing = are ignored with a single WARN; never let one bad line break other modules.
 # ---------------------------------------------------------------------------
-# BEGIN_KO_SWITCH_HELPERS  （scripts/ci_static_check.sh 会抽这一段单独跑真值测试，
-#                           改动下面的函数时不要动这一对标记）
+# BEGIN_KO_SWITCH_HELPERS  (scripts/ci_static_check.sh extracts this section to run
+#                            truth-table tests; do not touch this marker pair when changing the functions below)
 DSL_KO_NAMES="lkm4ctr droidspaces_core mali_nsfix vkms"
-# 旧版本的 ko_switch 键：不报未知模块，映射到 droidspaces_core 的组件黑名单。
+# Legacy ko_switch keys: not reported as unknown modules, mapped to the droidspaces_core component blacklist.
 DSL_KO_LEGACY="devtmpfs_lkm ip6table_nat droid_lkm_cg macvlan"
 DSL_KO_SWITCH=${DSL_KO_SWITCH:-/data/adb/modules/droidspaces_lkm/ko_switch}
 _ko_warned=0
@@ -171,9 +171,9 @@ ko_known() {
     return 1
 }
 
-# ko_switch_val <name>：打印 1 / 0；未设置或值非法时打印空串（=走默认）。
-# 畸形行只在首次解析时 WARN 一次（_ko_warned 去重）。用 < 重定向而非管道，
-# 保证 while 循环里的赋值不会跑进子 shell 而丢掉。
+# ko_switch_val <name>: prints 1 / 0; prints an empty string when unset or invalid (=use default).
+# Malformed lines are WARNed only once on the first parse (_ko_warned dedupes). Uses < redirection instead of a pipe
+# so assignments inside the while loop do not run in a subshell and get lost.
 ko_switch_val() {
     local want="$1" line key val out=""
     [ -r "$DSL_KO_SWITCH" ] || return 0
@@ -204,8 +204,8 @@ ko_switch_val() {
     return 0
 }
 
-# ko_gate <base> [legacy_disable_file]：综合 ko_switch 与旧开关给出是否加载。
-# 返回 0=加载，1=跳过（并打日志说明原因）。
+# ko_gate <base> [legacy_disable_file]: combines ko_switch and legacy switches to decide whether to load.
+# Returns 0=load, 1=skip (and logs the reason).
 ko_gate() {
     local base="$1" legacy="$2" v
     v=$(ko_switch_val "$base")
@@ -221,13 +221,13 @@ ko_gate() {
 }
 # END_KO_SWITCH_HELPERS
 
-# 选 ko: 优先精确 KMI, 否则退回目录里唯一的一组
-# 读 .ko 的 vermagic，和 uname -r 比"主版本.次版本"。只在无法确定 KMI
-# 时用，作为最后一道防线 —— 版本对不上的模块 insmod 必然失败。
+# Pick a ko: prefer an exact KMI match, otherwise fall back to the single set in the directory
+# Reads the .ko vermagic and compares "major.minor" with uname -r. Used only when the KMI
+# cannot be determined, as a last line of defense - a module with a mismatched version always fails insmod.
 ko_vermagic_ok() {
     local ko="$1"
     local vm kmaj
-    # grep -ao 在所有 Android 上都有；strings 不一定。
+# grep -ao exists on all Android; strings may not.
     vm=$(grep -ao 'vermagic=[^ ]*' "$ko" 2>/dev/null | head -1 | sed 's/^vermagic=//')
     [ -z "$vm" ] && return 1
     kmaj=$(echo "$(uname -r)" | grep -oE '^[0-9]+[.][0-9]+')
@@ -238,12 +238,12 @@ ko_vermagic_ok() {
 }
 
 
-# 5.10 / 5.15 各有两代共用同一个内核版本号：
-#   5.10 → android12-5.10 与 android13-5.10
-#   5.15 → android13-5.15 与 android14-5.15
-# 内核串里没有 androidNN 字样时（例如 5.10.269-gki-g...），我们只能猜。
-# 猜错了不会炸机——insmod 会因 vermagic 不符失败——但用户看到的是"模块装不上"。
-# 所以这里用 ko 自带的 vermagic 去认，而不是靠猜：两代都试，谁对得上用谁。
+# 5.10 / 5.15 each have two generations sharing the same kernel version number:
+#   5.10 -> android12-5.10 and android13-5.10
+#   5.15 -> android13-5.15 and android14-5.15
+# When the kernel string has no androidNN (e.g. 5.10.269-gki-g...), we can only guess.
+# A wrong guess does not brick the device - insmod fails on vermagic mismatch - but the user sees "module will not install".
+# So identify it by the ko's own vermagic instead of guessing: try both generations and use whichever matches.
 find_sibling_ko() {
     local base="$1" cur="$2" sib n
     case "$cur" in
@@ -264,7 +264,7 @@ find_ko() {
     local base="$1"
     local f="$MODDIR/ko/$base-$KMI.ko"
     if [ -n "$KMI" ] && [ -f "$f" ]; then
-        # 5.10/5.15 这种双代的组合，vermagic 说了算
+# For dual-generation combos like 5.10/5.15, vermagic decides
         if ko_vermagic_ok "$f"; then
             echo "$f"; return 0
         fi
@@ -274,11 +274,11 @@ find_ko() {
         dlog "[MISS] $base: ${M_LOG_VERMAGIC} $(uname -r) ${M_LOG_VERMAGIC_TAIL}"
         return 1
     fi
-    # 不再"随便挑一个 KMI 的 ko"。之前 KMI 没识别出来时，ls | head -1 会
-    # 挑到别的 KMI，insmod 必然 unknown symbol，用户看到"所有模块都装不上"，
-    # 真正原因却被掩盖了（见 issues/1）。
+# No longer "pick any KMI's ko". Previously, when the KMI was not detected, ls | head -1
+# would pick a different KMI, insmod would inevitably hit unknown symbol, and the user saw "all modules fail to install"
+# while the real cause was hidden (see issues/1).
     #
-    # 仅当这个模块在目录里只有一份、且 vermagic 与本机内核一致时才用它。
+# Use it only when this module has a single copy in the directory and its vermagic matches the running kernel.
     local all
     all=$(ls "$MODDIR/ko/$base"-*.ko 2>/dev/null)
     [ -z "$all" ] && return 1
@@ -286,10 +286,10 @@ find_ko() {
         dlog "[MISS] $base: $(msg "$M_LOG_KMI_AMBIG" "${KMI:-?}")"
         return 1
     fi
-    # 单文件回退还要核对**代际**。5.10/5.15 有两代共用同一个内核版本号，
-    # vermagic 只比到 5.10 这一层，所以拿错代的包也能装；装错代不会报错，
-    # 但模块在 namespace 路径上卡死（issue #1 的两位报告者都是拿了
-    # android12 包装到出厂 API level=33 的 android13 设备上）。
+# The single-file fallback must also check the **generation**. 5.10/5.15 have two
+# generations sharing the same kernel version number, and vermagic only compares down to 5.10, so a package from the wrong generation also installs;
+# the wrong generation does not error out but hangs the module on the namespace path (both
+# reporters in issue #1 installed an android12 package on an android13 device with factory API level=33).
     case "$KMI" in
         android*-*)
             f_android=$(echo "$all" | sed -E 's/.*-(android[0-9]+)-.*/\1/')
@@ -308,39 +308,39 @@ find_ko() {
     return 0
 }
 
-# 参数是否真的被这个 .ko 支持。
+# Whether a parameter is actually supported by this .ko.
 #
-# insmod 报 "unknown parameter" 的唯一成因就是传了模块没声明的参数。
-# 设备上不一定有 modinfo，所以直接在 .ko 里找参数名——模块参数会以字符串
-# 形式留在 __param / .modinfo 段里，能找到就说明支持。
+# The only cause of insmod "unknown parameter" is passing a parameter the module does not declare.
+# modinfo may not exist on the device, so look for the parameter name directly in the .ko - module
+# parameters remain as strings in the __param / .modinfo sections; if found, it is supported.
 ko_has_param() {
     local ko="$1" name="$2"
     grep -aq "$name" "$ko" 2>/dev/null
 }
 
-# 从内核日志里捞出 insmod 失败的具体原因。
+# Extract the specific insmod failure reason from the kernel log.
 #
-# "unknown symbol in module" 只是个笼统结论，真正缺哪个符号在内核日志里：
+# "unknown symbol in module" is only a vague conclusion; the kernel log says which symbol is really missing:
 #   lkm4ctr: Unknown symbol foo_bar (err -2)
-# 把它抄进模块日志，用户报问题时一眼能看到缺什么，不用再去猜。
+# Copy it into the module log so the user can see at a glance what is missing when reporting a problem.
 ko_load_error() {
     local mod="$1"
     dmesg 2>/dev/null | grep -E "Unknown symbol|unknown parameter|disagrees about version"         | tail -3 | while read -r _l; do dlog "  [kernel] $_l"; done
 
-    # 上面的 dmesg 抓取不是所有设备都能用：issue #2 里 Meizu 那台抓到了具体符号，
-    # 另一台 6.1.75 的设备一条都没抓到，用户只能看到笼统的 "unknown symbol in module"。
+# The dmesg capture above does not work on every device: in issue #2 one device captured the specific symbols,
+# another device got none, leaving only the vague "unknown symbol in module".
     #
-    # 所以构建期已经把每个 .ko 的未定义符号导成 ko/symcheck-<kmi>.txt 打进包里，
-    # 这里拿清单逐条查 /proc/kallsyms 的 __ksymtab_ 条目 —— 不依赖 dmesg，
-    # 也不依赖设备上有 nm。查不到的就是这个内核没导出的符号。
+# So at build time each .ko's undefined symbols are exported to ko/symcheck-<kmi>.txt and packaged;
+# here we look up each entry against __ksymtab_ entries in /proc/kallsyms - independent of dmesg
+# and of nm being present on the device. Anything not found is a symbol this kernel does not export.
     local f="$MODDIR/ko/symcheck-${KMI:-}.txt"
     if [ ! -f "$f" ]; then
         return 0
     fi
     local miss="" m sym
-    # /proc/kallsyms 只读一次再比对。
-    # 逐条 grep 整个文件的写法在 CONFIG_KALLSYMS_ALL=y 的设备上要扫二十多万行，
-    # 一个模块就是上百次全表扫描 —— 开机阶段这么干会明显拖慢。
+# Read /proc/kallsyms once, then compare.
+# Grepping the whole file per entry would scan 200k+ lines on CONFIG_KALLSYMS_ALL=y devices,
+# hundreds of full scans per module - clearly slowing boot.
     local have
     have=$(mktemp 2>/dev/null) || have=""
     if [ -n "$have" ]; then
@@ -358,19 +358,19 @@ ko_load_error() {
     fi
 }
 
-# 判断是否已加载: 用模块名而不是文件名, 因为文件名带 KMI 后缀。
+# Check whether it is already loaded: use the module name, not the file name, because the file name carries a KMI suffix.
 #
-# /proc/modules 里的名字把 '-' 换成 '_'。按带连字符的 base 或文件名去 grep
-# 会漏判, 而漏判的后果是重复 insmod（内核拒绝, 日志里多一条假失败）。
+# Names in /proc/modules replace '-' with '_'. Grepping by the hyphenated base or
+# file name would miss it, and a miss causes a duplicate insmod (the kernel rejects it, adding a fake failure to the log).
 mod_loaded() {
     local n
     n=$(echo "$1" | tr '-' '_')
     grep -q "^${n} " /proc/modules 2>/dev/null
 }
 
-# 有界重试加载。给"依赖别的模块先就绪"的模块用（vkms 依赖 drm.ko 导出,
-# mali_nsfix 依赖 find_get_pid 可解析）。每趟之间 sleep, 日志沿用 load_mod
-# 的 [OK]/[TRY]/[FAIL] 标记; tries<=0 时退化成一次, 等同 load_mod。
+# Bounded retry loading. Used for modules that "depend on another module being ready first"
+# (vkms depends on drm.ko exports, mali_nsfix depends on find_get_pid being resolvable). Sleeps between attempts; logs keep
+# load_mod's [OK]/[TRY]/[FAIL] tags; tries<=0 degenerates to a single attempt, same as load_mod.
 load_mod_retry() {
     local base="$1" params="$2" tries="${3:-1}" i=1
     while [ "$i" -le "$tries" ]; do
@@ -393,8 +393,8 @@ load_mod() {
     local name
     name=$(basename "$ko" .ko)
 
-    # 单二进制：先把 vermagic 改成本机内核的 release（.modinfo 字段等长
-    # 就地替换）。放不下或读不到就保持原样，下面的 KMI 检查照旧把关。
+# Single binary: first rewrite vermagic to the running kernel's release
+# (in-place equal-length replacement of the .modinfo field). If it does not fit or cannot be read, leave it as-is; the KMI check below still guards.
     if type dsl_ko_vermagic_patch >/dev/null 2>&1; then
         if dsl_ko_vermagic_patch "$ko" 2>/dev/null; then
             :
@@ -403,8 +403,8 @@ load_mod() {
         fi
     fi
 
-    # 先验 vermagic：KMI 选错时 insmod 只会报 "unknown symbol in module"，
-    # 把"模块对不上内核"这条真因埋掉（issues/1 就是这么被误判的）。
+# Verify vermagic first: with the wrong KMI, insmod only reports "unknown symbol in module",
+# burying the real cause "module doesn't match kernel" (this is how issues/1 was misdiagnosed).
     if ! ko_vermagic_ok "$ko"; then
         local vm
         vm=$(grep -ao 'vermagic=[^ ]*' "$ko" 2>/dev/null | head -1 | sed 's/^vermagic=//')
@@ -412,7 +412,7 @@ load_mod() {
         return 1
     fi
 
-    # 只传这个 .ko 真支持的参数，否则内核会回 "unknown parameter"
+# Pass only parameters this .ko actually supports, otherwise the kernel returns "unknown parameter"
     if [ -n "$params" ]; then
         local kept="" pname
         for p in $params; do
@@ -426,27 +426,27 @@ load_mod() {
         params=${kept# }
     fi
 
-    # 判断是否已加载: 用模块名而不是文件名, 因为文件名带 KMI 后缀
+# Check if already loaded: use the module name, not the file name, which carries a KMI suffix
     if mod_loaded "$base"; then
         dlog "[SKIP] $base already loaded"
         return 0
     fi
 
-    # 黑名单：上一次开机死在加载这个模块上，就不再试。
-    # 宁可少一个功能，也不要让设备再卡一次开机。
+# Blacklist: if the last boot hung loading this module, do not retry.
+# Better to lose one feature than to hang the device on boot again.
     if [ -f "$STATE_DIR/blacklist" ] && grep -qx "$base" "$STATE_DIR/blacklist" 2>/dev/null; then
         dlog "[SKIP] $base is blacklisted from last boot (it hung), skipped"
         return 1
     fi
 
     local out rc _sib _tryko
-    # 5.10 / 5.15 各有两代共用同一个内核版本（android12-5.10 与 android13-5.10、
-    # android13-5.15 与 android14-5.15）。内核串里没有 androidNN 时 KMI 只能猜，
-    # 猜错时代的 vermagic 只到 5.10 这个粒度、分辨不出来，insmod 会因符号版本
-    # 不符失败。这里换另一代的 ko 再试一次。
+# 5.10 / 5.15 each have two generations sharing the same kernel version
+# (android12-5.10 with android13-5.10, android13-5.15 with android14-5.15). When the kernel string has no androidNN, KMI is only a guess;
+# the wrong generation's vermagic only reaches the 5.10 granularity and cannot be told apart, so insmod
+# fails on symbol version mismatch. Here we try the other generation's ko once more.
     #
-    # 不能用 bash 的数组（cands=(...)）：Android 的 sh 是 mksh，不支持 `=()`，
-    # 会直接 syntax error，而 bash -n 查不出来。用两次顺序尝试代替循环。
+# Cannot use bash arrays (cands=(...)): the sh on Android is mksh, which does not support `=()`
+# and errors out with a syntax error that bash -n will not catch. Use two sequential attempts instead of a loop.
     case "$KMI" in
         android12-5.10) _sib=android13-5.10 ;;
         android13-5.10) _sib=android12-5.10 ;;
@@ -486,22 +486,22 @@ load_mod() {
         fi
     fi
     rm -f "$STATE_DIR/loading" 2>/dev/null
-    # 把内核日志里的具体缺符号抄下来，避免用户只能看到一个笼统报错
+# Copy the specific missing symbols from the kernel log so the user does not only see a vague error
     ko_load_error "$base"
     return 1
 }
 
 dlog "${M_LOG_LOADING}"
-# lkm4ctr 现在是 droidspaces_core 的组件（见下面的核心模块段）。
+# lkm4ctr is now a component of droidspaces_core (see the core module section below).
 # ---------------------------------------------------------------------------
-# droidspaces_core —— 仓库自有组件合并模块
+# droidspaces_core - merged module of this repo's own components
 #   pids / cpu / uart_guard / devtmpfs / ip6nat / macvlan
 #
-# 组件级开关统一汇总成 component_blacklist= 参数：
-#   - ko_switch 旧键 devtmpfs_lkm=0 / ip6table_nat=0 / droid_lkm_cg=0 / macvlan=0
-#   - 旧文件 disable_pids / disable_cpu / disable_uart_guard
-#   - 文件 $MODDIR/component_blacklist（逗号分隔组件名）
-# 文件不存在且旧开关未触发时全部组件启用；组件初始化失败只降级。
+# Component-level switches are aggregated into a component_blacklist= parameter:
+#   - legacy ko_switch keys devtmpfs_lkm=0 / ip6table_nat=0 / droid_lkm_cg=0 / macvlan=0
+#   - legacy files disable_pids / disable_cpu / disable_uart_guard
+#   - file $MODDIR/component_blacklist (comma-separated component names)
+# When the file is absent and no legacy switch fired, all components are enabled; a component init failure only degrades.
 # ---------------------------------------------------------------------------
 _core_bl=""
 _add_bl() {
@@ -541,16 +541,16 @@ if ko_gate droidspaces_core ""; then
     load_mod droidspaces_core "$_core_params"
 fi
 # ---------------------------------------------------------------------------
-# 平台判定
+# Platform detection
 #
-# 这里只判定一件事：有没有 Mali GPU。判据用可观测的事实（/dev/mali0 或
-# mali_kbase 模块），不写死厂商名 —— 三星 Exynos、Google Tensor、海思麒麟
-# 都是 Mali，走的也是同一条路。
+# Only one thing is decided here: whether there is a Mali GPU. The criterion is an observable fact (/dev/mali0 or
+# the mali_kbase module), not a hardcoded vendor name - Samsung Exynos, Google Tensor and HiSilicon Kirin
+# are all Mali and take the same path.
 #
-# mali_nsfix 只在 Mali 平台上加载：它修的本来就是 mali_kbase 的 find_get_pid，
-# 没有 Mali 的设备装上纯属浪费。
+# mali_nsfix is loaded only on Mali platforms: it fixes find_get_pid in mali_kbase,
+# so installing it on a device without Mali is pure waste.
 #
-# vkms 不参与这个判定，见下面那段 —— 它已改成默认不加载、由用户显式开启。
+# vkms is not part of this decision; see the section below - it now defaults to off and is enabled explicitly by the user.
 # ---------------------------------------------------------------------------
 GPU_HAS_MALI=0
 if [ -e /dev/mali0 ] || lsmod 2>/dev/null | grep -q '^mali_kbase'; then
@@ -560,48 +560,48 @@ fi
 dlog "platform: mali=${GPU_HAS_MALI} renderD128=$([ -e /dev/dri/renderD128 ] && echo present || echo absent)"
 dlog "$(msg "$M_ROUTE_DEFAULT" "$ROUTE" "$([ -f "$MODDIR/route" ] || msg "$M_ROUTE_DEFAULT_MARK")")"
 
-# vkms —— 默认不加载，需要者显式开启
+# vkms - not loaded by default, enabled explicitly by those who need it
 # ------------------------------------
-# 判断依据从「有没有 render node」改成「用户要不要」。
+# The criterion changed from "is there a render node" to "does the user want it".
 #
-# 实测（OPPO PHZ110 / MT6989 / 6.1.157）：
-#   卸掉 vkms -> /dev/dri/renderD128 消失 -> GL 客户端仍然渲染成功并正常上屏
-#   合成器 waylandbridge: libGLES_mali.so 已映射、/dev/mali0 fd=1、
-#                        /dev/dri/renderD128 fd=0 —— 从来没打开过
+# Measured on a vendor kernel:
+#   remove vkms -> /dev/dri/renderD128 disappears -> GL clients still render and present
+#   compositor waylandbridge: libGLES_mali.so mapped, /dev/mali0 fd=1,
+#                            /dev/dri/renderD128 fd=0 - never opened
 #
-# 也就是说 anland 在 Mali 平台上直接用 /dev/mali0，不需要 renderD128。
+# In other words, anland uses /dev/mali0 directly on Mali platforms and does not need renderD128.
 #
-# 为什么不按平台自动判断：能观测到的事实只有「有没有 /dev/mali0」和
-# 「有没有 renderD128」，而「某个第三方合成器 / 某个容器内程序是否要求
-# renderD128 存在」观测不到。高通有原生节点所以本来就不会走到这里；其余
-# 平台几乎都是 Mali，同样不需要。少数例外的代价是不对称的：
+# Why not decide automatically per platform: the only observable facts are
+# "is /dev/mali0 present" and "is renderD128 present", but "does a given
+# third-party compositor / container program require renderD128 to exist" is not observable. Qualcomm has a native node so it never reaches here; the rest
+# of the platforms are almost all Mali and do not need it either. The cost of the rare exception is asymmetric:
 #
-#   猜「需要」-> 多加载一个无 GPU 的虚拟设备，Mesa 落回 llvmpipe（CPU 软件
-#               渲染），用户会觉得卡但看不出原因
-#   猜「不需要」-> 依赖它的程序起不来，报错明确
+#   guess "needed" -> load an extra GPU-less virtual device, Mesa falls back to llvmpipe (CPU software
+#                     rendering); the user feels lag but cannot see why
+#   guess "not needed" -> programs that depend on it fail to start, with a clear error
 #
-# 后者更容易排查，所以默认不加载。
+# The latter is easier to diagnose, so it defaults to off.
 #
-# 启用方式：在模块目录放一个空文件
+# To enable: drop an empty file in the module directory
 #   touch /data/adb/modules/droidspaces_lkm/enable_vkms
-# 然后重启设备或重启容器。
+# then reboot the device or restart the container.
 #
-# vkms 依赖 drm.ko 导出的 drm_crtc_add_crc_entry。5.10 里这个符号是导出的，
-# 但它属于 drm.ko 的**模块依赖**：drm 还没加载时 insmod 只会报
-# "Unknown symbol"，而这里跑在 late_start，drm 未必已经就绪。所以失败后
-# 重试几次。
+# vkms depends on drm_crtc_add_crc_entry exported by drm.ko. In 5.10 this symbol is exported,
+# but it is a **module dependency** of drm.ko: if drm is not loaded yet, insmod only reports
+# "Unknown symbol", and this runs at late_start when drm may not be ready. So after a failure
+# retry a few times.
 #
-# 注意卸载行为：容器运行期间 rmmod vkms，容器的 bind mount 会留下指向已删除
-# inode 的节点 —— ls 看得见、open() 报 EPERM。只做「节点是否存在」判断的程序
-# 会通过检查再失败。这也是不该把它做成运行时自动决策的理由。
-# 用绝对路径：此处 MODDIR 还是 ${0%/*} 的相对形式，脚本被以相对路径调用时
-# 会解析错；下面 L499 那处也重新赋成了绝对值，这里保持一致。
+# Note the unload behavior: rmmod vkms while a container is running leaves the container's bind mount
+# pointing at a deleted inode - ls sees it, open() returns EPERM. A program that only checks
+# "does the node exist" passes the check then fails. This is another reason not to make it an automatic runtime decision.
+# Use an absolute path: MODDIR here is still the relative form ${0%/*}; if the script is invoked with
+# a relative path it resolves wrong. Keep this consistent with the other absolute-path assignments.
 _vks=$(ko_switch_val vkms)
 if [ "$_vks" = "0" ]; then
-    # 显式关闭：覆盖所有路线（包括 desktop5 的强制加载）
+# Explicitly off: overrides all routes (including desktop5's forced load)
     dlog "[SKIP] vkms ${M_KO_OFF_SWITCH} ${M_KO_OV_ROUTE}($ROUTE)"
 elif [ "$_vks" = "1" ]; then
-    # 显式开启：覆盖所有路线（包括 anland6/auto 的默认不加载）
+# Explicitly on: overrides all routes (including anland6/auto's default-off)
     dlog "[INFO] vkms ${M_KO_ON_SWITCH} ${M_KO_OV_ROUTE}($ROUTE)"
     load_mod_retry vkms "" 6 || true
 else
@@ -618,10 +618,10 @@ else
             fi
             ;;
         *)
-            # auto：沿用 enable_vkms 开关
+# auto: honor the enable_vkms switch
             if [ -f "$DSM_DIR/enable_vkms" ]; then
-                # 原来是 load_mod + for 1..5 重试（共 6 次）。改用统一的有界重试，
-                # 次数保持一致（tries=6），日志标记不变。
+# Previously load_mod + a for 1..5 retry (6 attempts total). Now uses the unified
+# bounded retry with the same count (tries=6) and unchanged log tags.
                 load_mod_retry vkms "" 6 || true
             else
                 dlog "[SKIP] ${M_SKIP_VKMS_OFF}"
@@ -630,19 +630,19 @@ else
     esac
 fi
 
-# uart_guard：串口 sysfs 属性会去锁一个可能已损坏的 tty_port mutex，
-# 容器里的 udev 扫一遍 /sys/class/tty 就能把宿主打 panic。已作为
-# droidspaces_core 的组件初始化，dmesg 里仍打印 [uart_guard] 行。
+# uart_guard: serial sysfs attributes lock a tty_port mutex that may be corrupted;
+# a udev scan of /sys/class/tty inside a container can panic the host. Now
+# initialized as a droidspaces_core component; dmesg still prints [uart_guard] lines.
 
-# mali_nsfix：把 mali_kbase 的 find_get_pid 重定向到 group leader。
-# 只在 Mali 平台上加载 —— 它在 find_get_pid 这个热点函数上挂 kprobe，
-# 没有 mali_kbase 的设备装上纯属浪费。
-# 它在 GPU context 创建路径上，失败不影响容器本身。
+# mali_nsfix: redirects find_get_pid in mali_kbase to the group leader.
+# Loaded only on Mali platforms - it attaches a kprobe to the hot find_get_pid
+# function, so installing it on a device without mali_kbase is pure waste.
+# It sits on the GPU context creation path; failure does not affect the container itself.
 if [ "$GPU_HAS_MALI" = "1" ]; then
     _ms=$(ko_switch_val mali_nsfix)
     case "$ROUTE" in
         desktop5)
-            # desktop5 默认不装 mali_nsfix；ko_switch=1 时用户显式要求覆盖
+# desktop5 does not install mali_nsfix by default; ko_switch=1 is an explicit user override
             if [ "$_ms" = "0" ]; then
                 dlog "[SKIP] mali_nsfix ${M_KO_OFF_SWITCH}"
             elif [ "$_ms" = "1" ]; then
@@ -658,9 +658,9 @@ if [ "$GPU_HAS_MALI" = "1" ]; then
             elif [ -f "$MODDIR/disable_mali" ]; then
                 dlog "[SKIP] ${M_SKIP_MALI_DISABLE}"
             elif [ -f "$MODDIR/mali_nsfix_dryrun" ]; then
-                # 干跑：模块留在内核里但不挂钩，用来在没验证过的设备上先回答
-                # 「这里能不能生效」。判据看 nshf_active / nshf_probe_ok /
-                # nshf_layout_valid，见 src/mali_nsfix/README.md。
+# Dry run: the module stays in the kernel but does not hook, used to first answer
+# "can this take effect here" on unverified devices. Check nshf_active /
+# nshf_probe_ok / nshf_layout_valid, see src/mali_nsfix/README.md.
                 if load_mod mali_nsfix "nshf_activate=0"; then
                     dlog "[INFO] mali_nsfix dry-run: ${M_MALI_DRYRUN_OK}"
                 fi
@@ -673,8 +673,8 @@ else
     dlog "[SKIP] ${M_SKIP_MALI}"
 fi
 
-# mali_nsfix 的状态面：armed / 干跑 / 探针可用性 / 绑定的驱动。
-# 只报事实，不替用户下结论。
+# mali_nsfix status: armed / dry-run / probe availability / bound driver.
+# Reports facts only, does not draw conclusions for the user.
 if mod_loaded mali_nsfix; then
     _ns_act=$(cat /sys/module/mali_nsfix/parameters/nshf_active 2>/dev/null)
     _ns_probe=$(cat /sys/module/mali_nsfix/parameters/nshf_probe_ok 2>/dev/null)
@@ -687,10 +687,10 @@ else
     dlog "[--]   mali_nsfix not loaded"
 fi
 
-# 注意：这里**不清零**开机计数器。
-# service.sh 只代表"模块加载流程跑完"，不代表系统能正常起来 —— 加载成功后
-# 卡死的情况真实发生过。清零交给 boot-completed.sh，那是 Android 真正启动
-# 完成的信号。
+# Note: the boot counter is **not** cleared here.
+# service.sh only means "the module loading flow finished", not that the system came up correctly -
+# hangs after a successful load have really happened. Clearing is left to boot-completed.sh,
+# the signal that Android actually finished booting.
 
 dlog "--- lsmod ---"
 lsmod 2>/dev/null | grep -E '^(lkm4ctr|droidspaces_core|vkms|mali_nsfix)' | while read -r _l; do dlog "  $_l"; done
@@ -709,10 +709,10 @@ mod_loaded droidspaces_core \
     && dlog "[OK] pids + cpu.max emulation" \
     || dlog "[--] pids / cpu.max emulation not loaded"
 
-# /dev/dri/renderD128 的状态。
+# Status of /dev/dri/renderD128.
 #
-# 不能说「缺失 = 有问题」：vkms 现在默认不加载，Mali 平台又不需要它，所以
-# absent 是正常状态。只在用户显式开了 enable_vkms 却没拿到节点时才算失败。
+# Cannot say "missing = problem": vkms is off by default now and Mali platforms
+# do not need it, so absent is normal. It is only a failure when the user explicitly enabled enable_vkms but the node did not appear.
 if [ -e /dev/dri/renderD128 ]; then
     dlog "[OK] /dev/dri/renderD128"
 elif [ -f "$DSM_DIR/enable_vkms" ]; then
@@ -722,20 +722,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 后台快照守卫
+# Background snapshot watchdog
 #
-# 卡开机是"没有 panic 的卡死"：pstore 里什么都不会有，重启后 dmesg 也被冲掉。
-# 唯一能留下现场的办法是**在卡死之前**就把状态反复落盘。
+# A boot hang is a "freeze without a panic": nothing lands in pstore, and dmesg is wiped on reboot.
+# The only way to preserve the scene is to flush state to disk repeatedly **before** the hang.
 #
-# 这个后台循环跑 10 分钟（40 次 × 15 秒），每次把
-#   uptime / 负载 / 我们模块的引用计数 / dmesg 尾部
-# 写进 snapshot.txt 并 sync。真卡死时，最后一份 snapshot.txt 就是现场。
+# This background loop runs for 10 minutes (40 times x 15 seconds), each time writing
+#   uptime / load / our modules' refcounts / dmesg tail
+# into snapshot.txt and syncing. If it really hangs, the last snapshot.txt is the scene.
 #
-# sync 每次都要做：不 sync 的话数据可能还在 page cache 里，
-# 卡死重启就丢了。
+# Always sync: without it the data may still be in the page cache
+# and is lost on a hang and reboot.
 #
-# 上一次启动的快照在 post-fs-data.sh 里已经被复制成 prev-boot.txt，
-# 所以这里直接覆盖 snapshot.txt。
+# The previous boot's snapshot was already copied to prev-boot.txt in post-fs-data.sh,
+# so here we just overwrite snapshot.txt.
 # ---------------------------------------------------------------------------
 snapshot_once() {
     {
@@ -751,9 +751,9 @@ snapshot_once() {
         dmesg 2>/dev/null | tail -40
 
         #
-        # 自家日志单独再放一份：dmesg 尾部很容易被充电/蓝牙/CCCI 刷屏挤满，
-        # 真正要看的"service.sh 走到哪一步"反而被冲掉。快照自带这一段，
-        # 事后只看 hang-report.txt 一个文件就够。
+        # Our own log goes in separately: the dmesg tail is easily flooded by charging/Bluetooth/CCCI spam,
+        # pushing out the "how far did service.sh get" lines we actually want. The snapshot includes this section,
+        # so afterwards hang-report.txt alone is enough.
         printf -- '%s\n' "$M_DOC_MLOG"
         tail -30 "$LOG" 2>/dev/null
     } > "$SNAP.tmp" 2>/dev/null
@@ -771,7 +771,7 @@ snapshot_watchdog() {
     done
 }
 
-# 立刻做一份"加载完成时"的快照（在后台跑，不挡退出）
+# Take a "load complete" snapshot right away (runs in the background, does not block exit)
 ( snapshot_watchdog ) >/dev/null 2>&1 &
 
 dlog "${M_LOG_DONE}${M_LOG_DONE_HINT}"
