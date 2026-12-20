@@ -168,6 +168,9 @@ int main(void)
 		CHECK(child >= 0);
 		int status;
 		CHECK(waitpid(child, &status, 0) == child);
+		if (!(WIFSIGNALED(status) && WTERMSIG(status) == (i < 2 ? SIGHUP : SIGINT)))
+			dprintf(2, "REBOOT DBG i=%u status=0x%x exited=%d sig=%d\n",
+				i, status, WIFEXITED(status), WIFSIGNALED(status) ? WTERMSIG(status) : -1);
 		CHECK(WIFSIGNALED(status) && WTERMSIG(status) == (i < 2 ? SIGHUP : SIGINT));
 	}
 	free(stack);
