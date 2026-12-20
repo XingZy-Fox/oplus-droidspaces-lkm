@@ -168,6 +168,7 @@ static long vendor_kernel_hook_unshare(const struct pt_regs *regs)
 		ret = vns_unshare_userns(vns_flags, &new_cred);
 		if (ret)
 			return ret;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 		/*
 		 * ksys_unshare() moves the new credentials onto the ucounts
 		 * of the freshly created user namespace before commit_creds()
@@ -177,12 +178,16 @@ static long vendor_kernel_hook_unshare(const struct pt_regs *regs)
 		 * +1 charge on the old ucounts while its credentials point at
 		 * the new, still-zero one, and release_task() later underflows
 		 * it (kernel/ucount.c dec_rlimit_ucounts WARNING).
+		 *
+		 * cred->ucounts only exists from 5.15 on; older kernels have
+		 * no ucount rlimit accounting to keep in sync.
 		 */
 		ret = vns_set_cred_ucounts(new_cred);
 		if (ret) {
 			put_cred(new_cred);
 			return ret;
 		}
+#endif
 	}
 
 	/*
@@ -418,15 +423,20 @@ static int vendor_kernel_hook_copy_namespaces(
 		return err;
 
 	if (vns_flags & CLONE_NEWUSER) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 		struct ucounts *old_ucounts;
+#endif
 
 		err = vns_user_ns_cred_get(task->cred);
 		if (err)
 			return err;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 		old_ucounts = task->cred->ucounts;
+#endif
 		err = vns_create_user_ns((struct cred *)task->cred);
 		if (err)
 			return err;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 		/*
 		 * copy_creds() already charged this child's RLIMIT_NPROC slot
 		 * to the credentials' pre-existing ucounts. Now that the
@@ -440,6 +450,7 @@ static int vendor_kernel_hook_copy_namespaces(
 		if (err)
 			return err;
 		vns_ucounts_nproc_transfer(old_ucounts, task->cred->ucounts);
+#endif
 	}
 
 	new_nsproxy = vns_copy_namespaces(vns_flags, task);
