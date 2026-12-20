@@ -178,6 +178,20 @@ initialize is skipped with a warning instead of taking the whole module down.
 `ko_mod <name> switch=<1|0|default> loaded=<yes|no>` line per module, so you can
 confirm the effective state after reboot.
 
+### 1.3 Configuration files
+
+All configuration lives in `/data/adb/modules/droidspaces_lkm/`; edit a file and
+reboot. `action.sh doctor` shows the effective state.
+
+| File | Values | Effect |
+|---|---|---|
+| `route` | `auto` / `anland6` / `desktop5` | Display route (also settable with `action.sh route`) |
+| `ko_switch` | one `name=0|1` per line | Force a module on/off: `lkm4ctr`, `droidspaces_core`, `mali_nsfix`, `vkms` (legacy keys map to components) |
+| `component_blacklist` | comma-separated names | Skip components of `droidspaces_core`: `lkm4ctr`, `pids`, `cpu`, `uart_guard`, `devtmpfs`, `ip6nat`, `macvlan` |
+| `enable_vkms` | file present | Load `vkms` |
+| `mali_nsfix_dryrun` | file present | Load `mali_nsfix` unarmed (`nshf_activate=0`) |
+| `disable_mali` / `disable_pids` / `disable_cpu` / `disable_uart_guard` | file present | Legacy switches, mapped onto the module/component switches |
+
 > [!WARNING]
 > `lkm4ctr` provides the PID/IPC/UTS namespaces that containers require. Turning
 > it **Off** makes Droidspaces containers fail to start. The tab warns you when

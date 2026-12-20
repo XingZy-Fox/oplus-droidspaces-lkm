@@ -149,6 +149,20 @@ droidspaces_core=0
 `disable_uart_guard` 文件映射到该黑名单。文件不存在或为空时全部组件启用；
 某个组件初始化失败只会被跳过并记一条警告，不会拖垮整个模块。
 
+### 1.3 配置文件
+
+所有配置都在 `/data/adb/modules/droidspaces_lkm/` 下，改完文件重启生效。
+`action.sh doctor` 显示实际生效状态。
+
+| 文件 | 取值 | 作用 |
+|---|---|---|
+| `route` | `auto` / `anland6` / `desktop5` | 显示路线（也可用 `action.sh route` 修改） |
+| `ko_switch` | 每行一个 `name=0|1` | 强制开关模块：`lkm4ctr`、`droidspaces_core`、`mali_nsfix`、`vkms`（旧键会映射到组件） |
+| `component_blacklist` | 逗号分隔的组件名 | 跳过 `droidspaces_core` 的组件：`lkm4ctr`、`pids`、`cpu`、`uart_guard`、`devtmpfs`、`ip6nat`、`macvlan` |
+| `enable_vkms` | 文件存在 | 加载 `vkms` |
+| `mali_nsfix_dryrun` | 文件存在 | 以不挂钩模式加载 `mali_nsfix`（`nshf_activate=0`） |
+| `disable_mali` / `disable_pids` / `disable_cpu` / `disable_uart_guard` | 文件存在 | 旧开关，映射到模块/组件开关 |
+
 > [!WARNING]
 > `lkm4ctr` 提供容器必需的 PID/IPC/UTS 命名空间。把它**关掉**会让 Droidspaces
 > 容器无法启动。选择时页面会警告，`service.sh` 开机也会记一条 `WARN`。
