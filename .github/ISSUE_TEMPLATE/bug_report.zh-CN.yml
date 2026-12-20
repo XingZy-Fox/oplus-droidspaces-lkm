@@ -99,12 +99,10 @@ body:
     attributes:
       label: 模块日志
       description: |
-        优先用模块 WebUI 的诊断导出：KernelSU 模块页打开 WebUI →「诊断」页签 →
-        点「复制」，把剪贴板内容粘贴到这里即可。这份导出已包含模块加载状态、
-        mali_nsfix 参数、/dev 节点、日志末尾 40 行和相关 dmesg。
+        优先贴 `sh /data/adb/modules/droidspaces_lkm/action.sh doctor` 的输出，
+        它包含模块加载状态、组件黑名单、mali_nsfix 参数、/dev 节点与内核导出检查。
 
-        WebUI 用不了时（模块版本 < v0.1.27 或打不开）：手动
-        `cat /data/adb/droidspaces_lkm.log`。
+        再附上 `cat /data/adb/droidspaces_lkm.log`（日志末尾即可）。
         文件不存在（说明 service.sh 根本没跑到）请直接说明。
       render: shell
     validations:

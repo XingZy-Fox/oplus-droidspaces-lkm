@@ -83,7 +83,7 @@ else
 fi
 echo
 
-# 逐模块加载开关（WebUI「模块」页写入）。这里把每个模块的意图摊开成
+# 逐模块加载开关（手写 ko_switch 文件）。这里把每个模块的意图摊开成
 # 机器可读一行：switch=<1|0|default> loaded=<yes|no>，语言无关，脚本和
 # Issue 模板可直接 grep。default = ko_switch 没这一条，走旧开关/route/默认。
 echo "=== ${M_SEC_KOSWITCH} ==="

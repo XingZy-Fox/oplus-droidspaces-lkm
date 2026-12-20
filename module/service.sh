@@ -141,7 +141,7 @@ dlog "route:   $ROUTE"
 # ---------------------------------------------------------------------------
 # 逐模块加载开关（ko_switch）
 #
-# 文件 $MODDIR/ko_switch 由 WebUI「模块」页写入（每行一条 <name>=<0|1>）。
+# 文件 $MODDIR/ko_switch 手动维护（每行一条 <name>=<0|1>）。
 # 可用 DSL_KO_SWITCH 覆盖，CI 拿 fixture 测解析逻辑 —— 与 action.sh 里的
 # DSL_KERNEL_CONFIG 同模式。
 #

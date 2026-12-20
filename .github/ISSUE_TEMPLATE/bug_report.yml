@@ -101,12 +101,12 @@ body:
     attributes:
       label: Module log
       description: |
-        Preferred: open the module WebUI -> Diagnostics tab -> Copy, and paste the
-        clipboard contents here. The export already includes module load state,
-        mali_nsfix parameters, /dev nodes, the last 40 log lines and related dmesg.
+        Preferred: paste the output of
+        `sh /data/adb/modules/droidspaces_lkm/action.sh doctor`; it includes module
+        load state, the component blacklist, mali_nsfix parameters, /dev nodes and
+        the kernel export check.
 
-        If the WebUI is unavailable (module < v0.1.27 or it fails to open):
-        run `cat /data/adb/droidspaces_lkm.log` manually.
+        Also attach `cat /data/adb/droidspaces_lkm.log` (the tail is enough).
         If the file does not exist (meaning `service.sh` never ran), say so explicitly.
       render: shell
     validations:

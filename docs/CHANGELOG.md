@@ -59,6 +59,9 @@ documented there as well.
 
 ### Removed
 
+- The KernelSU WebUI (`module/webroot/`, including its 19 locales). Configuration
+  is by files in the module directory now (`ko_switch`, `component_blacklist`,
+  `route`, `enable_vkms`, ...), and `action.sh` stays as the diagnostics surface.
 - `extra/kallrecon/` (superseded by `src/hk`), the unreferenced `src/port*` trees, `scripts/gen_makefile.sh` and `scripts/phase7_eval.py`.
 - `prebuilt/devtmpfs_lkm.ko`: the last checked-in `.ko`; every module now comes from the build.
 - `uart_guard` as a standalone module: it is a component of `droidspaces_core` now.

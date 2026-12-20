@@ -363,9 +363,6 @@ jobs:
           cp module/module.prop module/customize.sh module/post-fs-data.sh module/service.sh \
           module/uninstall.sh module/action.sh module/boot-completed.sh module/i18n.sh \
           module/kmi.sh module/ko.sh "$STAGE/"
-          # WebUI（KernelSU 模块页）：页面与脚本一起进包
-          # WebUI (KernelSU module page): page and scripts ship together
-          cp -R module/webroot "$STAGE/"
           # 默认显示路线配置 / default display-route config
           cp module/route "$STAGE/route"
           # 验证证据随包走：用户拿到 zip 就能核对二进制哈希与产出 commit。

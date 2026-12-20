@@ -53,6 +53,9 @@
 
 ### 移除
 
+- KernelSU WebUI（`module/webroot/`，含 19 个 locale）。配置改为直接编辑模块目录里的
+  文件（`ko_switch`、`component_blacklist`、`route`、`enable_vkms` 等），
+  `action.sh` 继续作为诊断入口。
 - `prebuilt/devtmpfs_lkm.ko`：最后一份签入的 `.ko`，现在所有模块都由构建产生。
 - `uart_guard` 独立模块：现在是 `droidspaces_core` 的一个组件。
 - `macvlan` 独立模块：源码现在从内核树复制进 `droidspaces_core` 的构建，旧的

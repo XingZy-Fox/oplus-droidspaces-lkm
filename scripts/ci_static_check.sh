@@ -71,20 +71,9 @@ grep -q 'ctl_memory_seen' src/cgrouplimits/pids_mod.c \
 grep -q 'ctl_obs_lock' src/cgrouplimits/pids_mod.c \
     || die "pids_mod.c 缺少观测表锁 ctl_obs_lock"
 
-# 7) 显示路线（route）链路完整：安装器、加载器、操作页、WebUI、README
-for f in module/webroot/index.html module/webroot/index.js module/webroot/styles.css \
-         module/webroot/locales/zh.json module/webroot/locales/en.json module/route; do
-    [ -f "$f" ] || die "缺少 $f"
-done
+# 7) 显示路线（route）链路完整：安装器、加载器、操作页、README
+[ -f module/route ] || die "缺少 module/route"
 grep -q 'auto' module/route || die "module/route 默认值应为 auto"
-# WebUI 结构：底栏页签（≥4，含模块页）+ 四个基础视图 + 语言菜单
-for v in view-home view-diag view-about; do
-    grep -q "id=\"$v\"" module/webroot/index.html || die "WebUI 缺少视图 $v"
-done
-[ "$(grep -c 'class="tab' module/webroot/index.html)" -ge 4 ] \
-    || die "WebUI 底栏不足四个页签"
-grep -q 'id="lang-menu"' module/webroot/index.html \
-    || die "WebUI 缺少语言菜单（md-menu）"
 grep -q 'route_keytest' module/customize.sh \
     || die "customize.sh 缺少安装期音量键选择 route_keytest"
 grep -q 'ROUTE=$(cat' module/service.sh \
@@ -155,7 +144,7 @@ printf '%s\n' "$_out" | grep -q 'nft_status nf_tables=unknown' \
     || die "读不到内核 config 时应报 nft_status nf_tables=unknown"
 rm -rf "$_fx"
 
-# 9) 逐模块加载开关（WebUI「模块」页 + service.sh ko_switch）
+# 9) 逐模块加载开关（手写配置文件 + service.sh ko_switch）
 #
 # 光 grep 代码形状挡不住"把 1 判成 0""畸形行把后面全带崩"这类写反。
 # 这里 (a) 静态确认接线齐全；(b) 把 service.sh 的 helper 段抽出来单独 source，
@@ -167,14 +156,6 @@ for k in M_KO_OFF_SWITCH M_KO_ON_SWITCH M_KO_OFF_LEGACY M_KO_LKM4CTR_WARN \
          M_KO_OV_ROUTE M_KO_UNKNOWN M_KO_BADVAL M_KO_NOEQ; do
     grep -q "\b$k=" module/i18n.sh || die "i18n.sh 缺少 $k"
     grep -q "$k"    module/service.sh || die "service.sh 未引用 $k"
-done
-# WebUI 链路：视图 / 页签 / 写入命令 / 语言键
-grep -q 'id="view-modules"' module/webroot/index.html || die "WebUI 缺少模块开关视图"
-grep -q 'data-target="view-modules"' module/webroot/index.html || die "WebUI 缺少模块页签"
-grep -q 'ko_switch' module/webroot/index.js || die "WebUI 未读写 ko_switch"
-for lk in tab.modules modules.title modules.apply modules.default modules.on modules.off modules.warnLkm4ctr; do
-    grep -q "\"$lk\"" module/webroot/locales/en.json || die "en.json 缺少语言键 $lk"
-    grep -q "\"$lk\"" module/webroot/locales/zh.json || die "zh.json 缺少语言键 $lk"
 done
 # action.sh 也把开关状态摊成机器可读一行
 grep -q 'ko_mod' module/action.sh || die "action.sh 缺少 ko_mod 机器可读输出"
