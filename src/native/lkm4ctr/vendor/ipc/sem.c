@@ -943,9 +943,6 @@ static int perform_atomic_semop(struct sem_array *sma, struct sem_queue *q)
 		if (sop->sem_flg & SEM_UNDO) {
 			int undo = un->semadj[sop->sem_num] - sem_op;
 
-			pr_info("SEMDBG do_smart semid=%d num=%d semval=%d adj %d -> %d op=%d\n",
-				sma->sem_perm.id, sop->sem_num, curr->semval,
-				un->semadj[sop->sem_num], undo, sem_op);
 			un->semadj[sop->sem_num] = undo;
 		}
 		curr->semval += sem_op;
@@ -2697,13 +2694,9 @@ static bool vns_exit_sem_undo_list(struct ipc_namespace *ns,
 		spin_unlock(&ulp->lock);
 
 		/* perform adjustments registered in un */
-		pr_info("SEMDBG exit semid=%d ulp=%px refcnt=%d nsems=%d\n",
-			semid, ulp, refcount_read(&ulp->refcnt), sma->sem_nsems);
 		for (i = 0; i < sma->sem_nsems; i++) {
 			struct sem *semaphore = &sma->sems[i];
 			if (un->semadj[i]) {
-				pr_info("SEMDBG apply i=%d semval=%d adj=%d\n",
-					i, semaphore->semval, un->semadj[i]);
 				semaphore->semval += un->semadj[i];
 				/*
 				 * Range checks of the new semaphore value,
@@ -2779,6 +2772,39 @@ static void vns_sysvsem_exit_work(struct work_struct *work)
 	}
 	/* Keep this worker's text pinned even if it released the last undo list. */
 	module_put(THIS_MODULE);
+}
+
+/*
+ * Emulate unshare(CLONE_SYSVSEM) on kernels built without CONFIG_SYSVIPC:
+ * detach the calling task's undo list, install a fresh one and drop the old
+ * reference. When it was the last reference the pending adjustments are
+ * applied here, synchronously, like the kernel's unshare_semundo().
+ */
+void vns_semundo_unshare(void)
+{
+	struct sem_undo_list *old, *fresh;
+	struct ipc_namespace *ns;
+	struct pid *pid;
+	bool pinned;
+
+	old = vns_task_undo_list(current);
+	if (!old)
+		return;
+	if (vns_task_undo_list_set(current, NULL, GFP_KERNEL))
+		return;
+	if (get_undo_list(&fresh)) {
+		vns_task_undo_list_set(current, old, GFP_KERNEL);
+		return;
+	}
+	ns = vns_get_ipc_ns(vns_task_ipc_ns(current));
+	pid = get_pid(task_tgid(current));
+	pinned = vns_exit_sem_undo_list(ns, old, pid);
+	put_pid(pid);
+	vns_put_ipc_ns(ns);
+	if (pinned) {
+		atomic_dec(&vns_sem_undo_live);
+		module_put(THIS_MODULE);
+	}
 }
 
 void vns_prepare_exit_sem(struct task_struct *tsk)

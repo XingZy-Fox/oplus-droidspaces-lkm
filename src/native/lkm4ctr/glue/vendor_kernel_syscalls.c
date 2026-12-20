@@ -131,8 +131,20 @@ static long vendor_kernel_hook_unshare(const struct pt_regs *regs)
 	struct nsproxy *new_nsp = NULL;
 	struct fs_struct *new_fs = NULL;
 	long ret = 0;
+	bool unshare_semundo = false;
 
-	if (!vns_flags)
+#if !IS_ENABLED(CONFIG_SYSVIPC)
+	/*
+	 * The target kernel has no SysV IPC, so its unshare(CLONE_SYSVSEM)
+	 * does nothing. Detach the emulated undo list ourselves and keep the
+	 * flag away from the real unshare.
+	 */
+	if (flags & CLONE_SYSVSEM) {
+		unshare_semundo = true;
+		native_flags &= ~CLONE_SYSVSEM;
+	}
+#endif
+	if (!vns_flags && !unshare_semundo)
 		return real_sys_unshare(regs);
 
 	if (native_flags) {
@@ -141,6 +153,8 @@ static long vendor_kernel_hook_unshare(const struct pt_regs *regs)
 		if (ret)
 			return ret;
 	}
+	if (unshare_semundo)
+		vns_semundo_unshare();
 
 	if (vns_flags & CLONE_NEWUSER) {
 		ret = vns_unshare_userns(vns_flags, &new_cred);

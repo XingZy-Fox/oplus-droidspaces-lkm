@@ -677,6 +677,7 @@ void vns_shm_exit_ns(struct ipc_namespace *ns);
 int vns_shm_prepare_exit(struct ipc_namespace *ns);
 void vns_exit_sem(struct task_struct *tsk);
 void vns_prepare_exit_sem(struct task_struct *tsk);
+void vns_semundo_unshare(void);
 int vns_semundo_clone_begin(unsigned long clone_flags);
 unsigned long vns_semundo_clone_wake(struct task_struct *child);
 void vns_semundo_clone_abort(void);
