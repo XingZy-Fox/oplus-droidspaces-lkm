@@ -499,7 +499,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: droidspaces-lkm-arm64
-          path: dist/droidspaces-lkm-arm64*.zip
+          # The staged KernelSU module itself, not a zip around it: the
+          # artifact download is already an installable module package.
+          path: ${{ runner.temp }}/ksu/
           if-no-files-found: error
 
       - name: Upload source and metadata
