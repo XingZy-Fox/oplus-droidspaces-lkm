@@ -64,7 +64,21 @@ if [ -f /no-memfd-policy ]; then
     if [ "$native_ipc" = 1 ]; then
         echo "DS_VM: SKIP ipc (baseline already provides IPC namespaces)"
     else
-        /ipc-test || result=1
+        # Run with a watchdog: on a hang, SysRq-w dumps every blocked task's
+        # stack before the test is killed, so the QEMU log shows the deadlock.
+        /ipc-test &
+        _ip=$!
+        ( sleep 120
+          if kill -0 "$_ip" 2>/dev/null; then
+              echo 'IPC WATCHDOG: dumping blocked tasks'
+              echo w > /proc/sysrq-trigger
+              sleep 5
+              kill -9 "$_ip"
+          fi ) &
+        _wd=$!
+        wait "$_ip" || result=1
+        kill "$_wd" 2>/dev/null
+        wait "$_wd" 2>/dev/null
     fi
     /mqueue-test || result=1
     # Unload is opt-in: it exercises the teardown paths (and has found
