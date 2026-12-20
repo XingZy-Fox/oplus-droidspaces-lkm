@@ -147,7 +147,12 @@ int main(void)
 	reap(child);
 	CHECK(semctl(semaphore, 0, GETVAL) == 4);
 	CHECK(unshare(CLONE_SYSVSEM) == 0);
-	CHECK(semctl(semaphore, 0, GETVAL) == 5);
+	{
+		int v = semctl(semaphore, 0, GETVAL);
+		if (v != 5)
+			dprintf(2, "IPC SEMDBG after unshare: ret=%d errno=%d\n", v, errno);
+		CHECK(v == 5);
+	}
 	char *stack = malloc(65536);
 	CHECK(stack != NULL);
 	child = clone(shared_undo, stack + 65536, CLONE_SYSVSEM | SIGCHLD, NULL);
