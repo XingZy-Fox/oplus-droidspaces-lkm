@@ -59,7 +59,6 @@ M_RUNTIME_LOG="Runtime log"
 M_HANG_REPORT="Hang report"
 M_STATUS_QUERY="Status: the Action button on the KernelSU module page"
 M_REBOOT_AFTER="Reboot the device after installation"
-M_DESC="Stock GKI: PID/IPC/UTS/user ns, devtmpfs, macvlan, IPv6 NAT, vkms, cgroup cpu.max/pids emu."
 M_SEC_STATE="Boot State"
 M_SEC_LOAD="Load State"
 M_SEC_KOSWITCH="Module switches (ko_switch)"
@@ -215,7 +214,6 @@ zh)
     M_HANG_REPORT="卡死现场"
     M_STATUS_QUERY="状态查询: KernelSU 模块页的「操作」按钮"
     M_REBOOT_AFTER="安装完成后请重启设备"
-    M_DESC="原生 GKI 容器支持：PID/IPC/UTS/user ns、devtmpfs、macvlan、IPv6 NAT、vkms、cgroup cpu.max/pids 仿真。"
 
     # --- action.sh section titles ---
     M_SEC_STATE="开机状态"
@@ -381,7 +379,6 @@ ja)
     M_HANG_REPORT="ハング情報"
     M_STATUS_QUERY="状態確認: KernelSU モジュール画面の「操作」ボタン"
     M_REBOOT_AFTER="インストール後に再起動してください"
-    M_DESC="素の GKI にコンテナ機能: PID/IPC/UTS/user ns、devtmpfs、macvlan、IPv6 NAT、vkms、cgroup cpu.max/pids エミュ。"
 
     M_SEC_STATE="起動状態"
     M_SEC_LOAD="読み込み状態"

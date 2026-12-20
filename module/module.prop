@@ -3,5 +3,5 @@ name=Droidspaces LKM
 version=v0.1.30
 versionCode=2026121900
 author=misaka5202
-description=Stock GKI: PID/IPC/UTS/user ns, devtmpfs, macvlan, IPv6 NAT, vkms, cgroup limits, display route (vkms/mali_nsfix).
+description=Container support for stock GKI: namespaces, devtmpfs, macvlan, IPv6 NAT, cgroup limits, vkms/mali_nsfix.
 updateJson=https://raw.githubusercontent.com/misaka5202/droidspaces-lkm/master/update.json
