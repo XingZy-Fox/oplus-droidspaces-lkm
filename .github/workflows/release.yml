@@ -59,17 +59,14 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Download build artifacts
-        # Package job 已经把 .ko、模块 zip 和源码快照都做好了（artifact
-        # droidspaces-lkm-dist）。这里不再重新打包一遍 —— 之前那版会重新
-        # 压所有 zip 和源码快照，多花约 35 秒，而且两份逻辑容易走偏。
+        # 主包 artifact 里已有模块 zip、源码快照和版本元数据，直接取用，
+        # 不再在发布作业里重新打包。
         #
-        # The package job already produced the .ko files, the module zip and
-        # the source snapshot (artifact droidspaces-lkm-dist). Do not repackage
-        # here - the old version re-zipped everything, cost ~35s extra and let
-        # the two copies drift apart.
+        # The main package artifact already carries the module zip, the source
+        # snapshot and the version metadata; use it as-is.
         uses: actions/download-artifact@v8
         with:
-          name: droidspaces-lkm-dist
+          name: droidspaces-lkm-arm64
           path: dist
 
       - name: List release assets
@@ -77,7 +74,6 @@ jobs:
           set -euo pipefail
           ls -lh dist/
           compgen -G "dist/*.zip" > /dev/null || { echo "::error::没有模块包 / no module zip"; exit 1; }
-          compgen -G "dist/*.ko" > /dev/null || { echo "::error::没有 .ko / no .ko"; exit 1; }
 
       - name: Create pre-release
         env:
@@ -161,7 +157,7 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
-          name: droidspaces-lkm-dist
+          name: droidspaces-lkm-arm64
           path: dist
 
       - name: Generate update.json and CHANGELOG-latest.md

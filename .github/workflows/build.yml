@@ -489,9 +489,40 @@ jobs:
           echo "=== 最终 dist / final dist ==="
           ls -lh dist/
 
-      - name: Upload artifacts
+      # 最终产物按模块拆成四个 artifact，不再有 droidspaces-lkm-dist。
+      # 主包 artifact 同时带 release 需要的元数据与源码快照。
+      #
+      # Four artifacts, one per module, instead of droidspaces-lkm-dist. The
+      # main one also carries the metadata and source snapshot release needs.
+      - name: Upload droidspaces-lkm-arm64
         uses: actions/upload-artifact@v7
         with:
-          name: droidspaces-lkm-dist
-          path: dist/
+          name: droidspaces-lkm-arm64
+          path: |
+            dist/droidspaces-lkm-arm64*.zip
+            dist/source-*.tar.gz
+            dist/validation.json
+            dist/version-code.txt
+            dist/version-name.txt
+          if-no-files-found: error
+
+      - name: Upload droidspaces_core
+        uses: actions/upload-artifact@v7
+        with:
+          name: droidspaces_core
+          path: dist/droidspaces_core-*.zip
+          if-no-files-found: error
+
+      - name: Upload mali_nsfix
+        uses: actions/upload-artifact@v7
+        with:
+          name: mali_nsfix
+          path: dist/mali_nsfix-*.zip
+          if-no-files-found: error
+
+      - name: Upload vkms
+        uses: actions/upload-artifact@v7
+        with:
+          name: vkms
+          path: dist/vkms-*.zip
           if-no-files-found: error
