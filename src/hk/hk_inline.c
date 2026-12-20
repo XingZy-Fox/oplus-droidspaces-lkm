@@ -666,6 +666,9 @@ static bool hk_image_bounds(unsigned long *img_start, unsigned long *img_end)
  * [B-RANGE] 直接在目标附近找可执行内存。
  * 候选窗口由近到远、上下两个方向都试；拿到且够得着才收。
  */
+/* PAGE_ALIGN_DOWN() is not in 5.10. */
+#define droid_page_align_down(x) ((x) & PAGE_MASK)
+
 static __nocfi noinline void *hk_exec_alloc_near(hk_vmalloc_node_range_fn fn,
 						 unsigned long near,
 						 unsigned long size)
@@ -691,13 +694,13 @@ static __nocfi noinline void *hk_exec_alloc_near(hk_vmalloc_node_range_fn fn,
 			 */
 			if (dir == 0) {
 				lo = PAGE_ALIGN(near - span);
-				hi = PAGE_ALIGN_DOWN(near - SZ_4K);
+				hi = droid_page_align_down(near - SZ_4K);
 				/* never touch the image: cap the window at its start */
 				if (hk_image_bounds(&img_s, &img_e) && hi > img_s)
-					hi = PAGE_ALIGN_DOWN(img_s);
+					hi = droid_page_align_down(img_s);
 			} else {
 				lo = PAGE_ALIGN(near + SZ_4K);
-				hi = PAGE_ALIGN_DOWN(near + span);
+				hi = droid_page_align_down(near + span);
 				/* never touch the image: start above its end */
 				if (hk_image_bounds(&img_s, &img_e) && lo < img_e)
 					lo = PAGE_ALIGN(img_e);
