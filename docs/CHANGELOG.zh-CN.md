@@ -21,19 +21,31 @@
 
 - `hk_kprobe_lookup()`：第三条解析路径，用一次性 kprobe 借内核自己的符号表解析；
   `hk_resolve()` 在消费者解析器和 kallsyms 遍历都失败时使用它。
+- `hk_resolve_data()`：通过 kprobe 解析数据符号（或函数引用的数据地址），
+  内核拒绝 kprobe 时回退到指令解码。
 - `scripts/symcheck.allow`：所有模块的未定义内核符号都要对照这份白名单，未登记的
   符号直接让构建失败。
 - `.github/workflows/qemu.yml`：编一个 KMI 的模块，用 DDK 的 `vmlinux` 取出可启动的
-  `Image`，在 QEMU 里带着 initramfs 启动并逐个加载模块。只跑测试，从不发布。
+  `Image`，在 QEMU 里带着 initramfs 启动并逐个加载模块，同时报告哪些钩子目标
+  能挂 kprobe（`kprobe-coverage.txt`）。只跑测试，从不发布。
 - `module/kmi.sh`：`customize.sh` 与 `service.sh` 共用的一份 KMI 推导逻辑。
 - `module/ko.sh`：读取 `.ko` 的完整 vermagic，并把 release 原地等长改写成本机内核的，
   一个二进制可服务多个 KMI；目标串放不进固定的 `.modinfo` 字段时拒绝改写，保留打包值。
+- `src/abi/`：`ds_abi`，BTF 优先的结构布局解析器，带每 KMI 的兜底表。没有 BTF 且表
+  不完整时拒绝启用而不是猜偏移；加载摘要行是
+  `ABI ... btf=present|absent types=N match=N mismatch=N fallback=<kmi> missing=N`，
+  判据是 `mismatch=0`。
+- `src/abi_probe/`：打印 `ABI-OFFSET` 的 ABI 探测模块，新 KMI 的兜底表由
+  `scripts/abi/make-fallback.py` 从一次可信运行生成。
+- `src/cgrouplimits/component.{c,h}`：组件框架。`component_blacklist`（逗号分隔）
+  在加载时跳过组件，组件启动失败只跳过、不致命，只要还有一个组件运行模块就保持加载。
 - `src/core/`：`droidspaces_core.ko`，由 `src/core/`、`src/cgrouplimits/`、
   `src/devtmpfs_lkm/`、`src/net_ip6nat/` 以 `-DDROID_COMPONENT_BUILD` 合并构建。
   它把 `lkm4ctr`、`pids`、`cpu`、`uart_guard`、`devtmpfs`、`ip6nat` 与
   `macvlan`（从内核树复制、由 `scripts/patch_macvlan.py` 改写）作为可独立降级的
   组件，共用一份在 `core_main.c` 初始化的 `hk` 引擎。`vkms`、`mali_nsfix`
   仍为独立模块（P7 第 3 步）。
+- `qemu.yml` 增加 ABI 摘要行、kprobe 数据解析（`KPROBE-DATA`）和指令解码回退的校验。
 
 ### 修复
 
@@ -55,22 +67,19 @@
 ### 变更
 
 - 安装器把 `ko/` 裁剪到设备对应的 KMI，全 KMI 包安装后只留一份。
-- release 只发布主合并包（外加 GPL 源码快照），每模块 zip 只留在 Actions artifact。
-- 发布产物在主包之外，再给每个模块一个全 KMI zip（`droidspaces_core`、
-  `mali_nsfix`、`vkms`）。
-- 恢复到单个包：`vkms` 与其余模块一起打包，安装时在非 Mali 平台（如高通）跳过；
-  Mali 平台仍可用 `enable_vkms` 启用。独立的 `droidspaces-lkm-vkms` 包已取消。
+- 只发一个包：`vkms`、`mali_nsfix` 都在主全 KMI zip 里，安装器在非 Mali 平台跳过
+  `vkms`（Mali 平台仍可用 `enable_vkms` 启用）。release 只发布这个包和 GPL 源码快照，
+  每模块的 zip 只留在 Actions artifact。
 - `service.sh` 与 `customize.sh` 在加载前先改写 vermagic。
-- `vkms` 拆成独立的附加包（`droidspaces-lkm-vkms-arm64-<version>.zip`），主包只保留
-  默认会加载的模块。
 - 安装器按本机 KMI 把候选放进 `lkm/`，直接用 `droidspaces_core-<kmi>.ko` 依次试
   `ksud insmod` → `lkm/lkmloader` → `insmod`；失败只提示，不阻断安装，开机由
   `service.sh` 重试。
 - `service.sh` 带 `devtmpfs_probe=2` 加载 `droidspaces_core`，并把旧的
   `devtmpfs_lkm` / `ip6table_nat` / `droid_lkm_cg` / `macvlan` 开关键、
   `lkm4ctr=0` 与 `disable_pids` / `disable_cpu` / `disable_uart_guard` 文件映射到
-  `component_blacklist`。core 整体装不上时先试 `lkm4ctr-lite`，再带
-  `component_blacklist=lkm4ctr` 重试 core。QEMU 必需模块集改为 `droidspaces_core`。
+  `component_blacklist`。QEMU 必需模块集是 `droidspaces_core`。
+- 所有内核源码都在 `src/` 下（`hk`、`cgrouplimits`、`net_ip6nat`、`devtmpfs_lkm`、
+  `abi` 等）；`scripts/build_modules.sh` 与模块 Makefile 直接指向那里。
 - 打包增加体积门槛：单个 KMI 的压缩包 ≤ 2 MB，合并包 ≤ 15 MB。
 - **只出一个全 KMI 模块包，并去掉调试信息。** 每个 `.ko` 构建后都跑
   `llvm-strip -g`，保留 `.symtab` 以便 `nm -u` / `readelf` 审计
@@ -79,32 +88,30 @@
   （`devtmpfs_lkm.ko`：1,294,032 B → 186,536 B），因此取消按 KMI 拆分的单包：
   一个 zip 内含全部 KMI，开机由 `service.sh` 按 `osrelease` 选择。
   CI 新增体积门禁：任一 `.ko` 超过 4 MiB 即判失败，说明 strip 没有执行。
-- QEMU 启动验证覆盖全部 7 个 KMI：必需模块全部加载，钩子目标解析或干净降级，`ABI-SUMMARY` 每项 `mismatch=0`。
 
 ### 移除
 
-- `lkm4ctr-lite` 与 `VNS_LITE` 构建变体。它只在 `droidspaces_core` 整体加载失败时才尝试，
-  而组件框架本来就会让单个组件降级，且 QEMU 从未测试过它。去掉后全 KMI 主包约 3.1 MiB。
-- KernelSU WebUI（`module/webroot/`，含 19 个 locale）。配置改为直接编辑模块目录里的
-  文件（`ko_switch`、`component_blacklist`、`route`、`enable_vkms` 等），
-  `action.sh` 继续作为诊断入口。
+- `lkm4ctr-lite` 与 `VNS_LITE` 构建变体。它只在 `droidspaces_core` 整体加载失败时
+  才尝试，而组件框架本来就会让单个组件降级，且 QEMU 从未测试过它。去掉后全 KMI
+  主包约 3.1 MiB。
+- KernelSU WebUI（`module/webroot/`，含 19 个 locale）及其显示路线页与页签。
+  配置改为直接编辑模块目录里的文件（`ko_switch`、`component_blacklist`、`route`、
+  `enable_vkms` 等）；路线仍可在安装时（音量键）、`module/route` 或
+  `action.sh route` 选择，`action.sh` 继续作为诊断入口。
+- `extra/kallrecon/`（由 `src/hk` 取代）、无人引用的 `src/port*` 目录树、
+  `scripts/gen_makefile.sh` 与 `scripts/phase7_eval.py`。
 - `prebuilt/devtmpfs_lkm.ko`：最后一份签入的 `.ko`，现在所有模块都由构建产生。
-- `uart_guard` 独立模块：现在是 `droidspaces_core` 的一个组件。
-- `macvlan` 独立模块：源码现在从内核树复制进 `droidspaces_core` 的构建，旧的
-  `macvlan=0` 开关键映射到 `component_blacklist`。
-- `lkm4ctr` 独立模块：源码已移植进 `src/lkm4ctr/` 并编入 `droidspaces_core`；
-  `lkm4ctr-lite` 仍会构建，仅当 core 完全装不上时由 `service.sh` 加载。
-- 独立的 `devtmpfs_lkm`、`ip6table_nat`、`droid_lkm_cg` 构建目标与 Makefile：源码现在编入
-  `droidspaces_core.ko`，对应 `src/` 目录保留为组件源码。
-- WebUI 的显示路线页与页签：路线仍可在安装时（音量键）、`module/route`
-  或 `action.sh route` 里选择。
-- 两份 README、安装器文案与 19 个 WebUI locale 文件中关于已移除显示路线页的残留；
-  统一改为指向 `action.sh route` / `module/route`，并删除不再使用的 WebUI locale 键。
+- 独立的 `uart_guard`、`macvlan`、`lkm4ctr`、`devtmpfs_lkm`、`ip6table_nat`、
+  `droid_lkm_cg` 模块与 Makefile：源码现在都是 `droidspaces_core` 的组件
+  （`droid_lkm_cg` 之前已合并 `pids`、`cpu`、`uart_guard`）。旧开关键映射到
+  `component_blacklist`，对应 `src/` 目录保留为组件源码。
 
 ### 文档
 
 - 英文文档统一为 `*.md`，中文文档统一为 `*.zh-CN.md`，配对文件标题结构一致，
   并在开头带语言切换。
+- `docs/KMI-COVERAGE.md` 现在描述每 KMI 单二进制加兜底表的模型，两份 README 都新增了
+  `12.2 Source layout` 一节。
 - Workflow：统一格式与中英对照注释，行为不变。
 
 ### 重构记录（2026-12-19）
@@ -119,6 +126,9 @@
   `register_filesystem`、`kallsyms_lookup_name`），这类调用必须标 `__nocfi`。
 - 运行期符号解析有三条路径：kallsyms 遍历、安装期 `/proc/kallsyms` 地址、
   对目标符号下一次一次性 kprobe。
+- QEMU 在全部 7 个 KMI 上启动验证：必需模块全部加载，钩子目标解析或干净降级，
+  `ABI-SUMMARY` 每项 `mismatch=0`。
+
 
 ## v0.1.29
 
