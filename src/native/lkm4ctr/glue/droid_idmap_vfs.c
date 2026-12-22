@@ -25,6 +25,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/version.h>
+#include <uapi/linux/mount.h>
 #include <linux/mount.h>
 #include <linux/namei.h>
 #include <linux/file.h>
@@ -622,7 +623,7 @@ static long droid_mount_setattr_idmap(const struct pt_regs *regs)
 	}
 
 	mnt = file->f_path.mnt;
-	mh = container_of(mnt, struct mount_head, mnt);
+	mh = container_of(mnt, struct droid_mount_head, mnt);
 	if (mh->mnt_parent != (void *)mh ||
 	    mh->mnt_mountpoint != mnt->mnt_root) {
 		fput(file);
