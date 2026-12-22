@@ -152,6 +152,10 @@ int main(void)
 			puts("NAMESPACES SKIP: pidfd NS_GET ioctls unsupported");
 			break;
 		}
+		if (nsfd < 0 && errno == EOPNOTSUPP) {
+			/* This ns type is not compiled into the kernel (e.g. CONFIG_PID_NS=n). */
+			continue;
+		}
 		CHECK(nsfd >= 0);
 		CHECK(fstat(nsfd, &restored) == 0);
 		CHECK(close(nsfd) == 0);

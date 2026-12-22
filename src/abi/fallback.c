@@ -56,7 +56,12 @@ static const struct ds_abi_fallback ds_abi_fallback_510[] = {
 	END
 };
 
-static const struct ds_abi_fallback ds_abi_fallback_515[] = {
+/*
+ * The 5.15 KMI has two GKI layouts: android13-5.15 and android14-5.15.
+ * task_struct grew by 104 bytes between them, so keep one table per
+ * branch and pick by the android tag in the release string.
+ */
+static const struct ds_abi_fallback ds_abi_fallback_515_android13[] = {
 	ENTRY(task_struct, pid, 11968),
 	ENTRY(task_struct, tgid, 12000),
 	ENTRY(task_struct, comm, 15680),
@@ -67,6 +72,49 @@ static const struct ds_abi_fallback ds_abi_fallback_515[] = {
 	ENTRY(task_struct, tasks, 9856),
 	ENTRY(task_struct, parent, 12160),
 	ENTRY(task_struct, mm, 10496),
+	ENTRY(task_struct, flags, 480),
+	ENTRY(nsproxy, uts_ns, 64),
+	ENTRY(nsproxy, ipc_ns, 128),
+	ENTRY(nsproxy, mnt_ns, 192),
+	ENTRY(nsproxy, pid_ns_for_children, 256),
+	ENTRY(nsproxy, net_ns, 320),
+	ENTRY(nsproxy, cgroup_ns, 512),
+	ENTRY(pid, tasks, 128),
+	ENTRY(pid, level, 32),
+	ENTRY(pid, numbers, 768),
+	ENTRY(pid_namespace, level, 512),
+	ENTRY(pid_namespace, child_reaper, 384),
+	ENTRY(pid_namespace, user_ns, 640),
+	ENTRY(pid_namespace, ns, 832),
+	ENTRY(signal_struct, nr_threads, 64),
+	ENTRY(signal_struct, shared_pending, 512),
+	ENTRY(signal_struct, rlim, 5440),
+	ENTRY(cred, uid, 32),
+	ENTRY(cred, gid, 64),
+	ENTRY(cred, euid, 160),
+	ENTRY(cred, egid, 192),
+	ENTRY(cred, suid, 96),
+	ENTRY(cred, sgid, 128),
+	ENTRY(cred, fsuid, 224),
+	ENTRY(cred, fsgid, 256),
+	ENTRY(cred, cap_effective, 448),
+	ENTRY(cred, user, 1024),
+	ENTRY(cred, user_ns, 1088),
+	ENTRY(cred, group_info, 1216),
+	END
+};
+
+static const struct ds_abi_fallback ds_abi_fallback_515_android14[] = {
+	ENTRY(task_struct, pid, 12800),
+	ENTRY(task_struct, tgid, 12832),
+	ENTRY(task_struct, comm, 16512),
+	ENTRY(task_struct, cred, 16384),
+	ENTRY(task_struct, real_cred, 16320),
+	ENTRY(task_struct, nsproxy, 17024),
+	ENTRY(task_struct, signal, 17088),
+	ENTRY(task_struct, tasks, 10688),
+	ENTRY(task_struct, parent, 12992),
+	ENTRY(task_struct, mm, 11328),
 	ENTRY(task_struct, flags, 480),
 	ENTRY(nsproxy, uts_ns, 64),
 	ENTRY(nsproxy, ipc_ns, 128),
@@ -231,13 +279,17 @@ static const struct ds_abi_fallback ds_abi_fallback_612[] = {
 struct ds_abi_table {
 	const char *kmi;
 	const struct ds_abi_fallback *entries;
+	/* Optional substring required in the release (branch variant). */
+	const char *match;
 };
 
-#define TABLE(kmi, entries) { kmi, entries }
+#define TABLE(kmi, entries) { kmi, entries, NULL }
+#define TABLE_MATCH(kmi, match, entries) { kmi, entries, match }
 
 static const struct ds_abi_table ds_abi_tables[] = {
 	TABLE("5.10", ds_abi_fallback_510),
-	TABLE("5.15", ds_abi_fallback_515),
+	TABLE_MATCH("5.15", "android13", ds_abi_fallback_515_android13),
+	TABLE("5.15", ds_abi_fallback_515_android14),
 	TABLE("6.1", ds_abi_fallback_61),
 	TABLE("6.6", ds_abi_fallback_66),
 	TABLE("6.12", ds_abi_fallback_612),
@@ -258,6 +310,8 @@ static const struct ds_abi_table *ds_abi_table_for(const char *release)
 		if (strncmp(release, t->kmi, n))
 			continue;
 		if (release[n] && release[n] != '.' && release[n] != '-')
+			continue;
+		if (t->match && !strstr(release, t->match))
 			continue;
 		return t;
 	}
