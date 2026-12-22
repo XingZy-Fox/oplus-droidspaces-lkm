@@ -414,6 +414,7 @@ int vendor_kernel_init(void)
 	 * kernels < 6.3. Never fails vendor_kernel_init().
 	 */
 	(void)vns_idmap_unlock_init();
+	(void)vns_idmap_vfs_init();
 
 	/*
 	 * The translation hooks are needed only when the running kernel lacks
@@ -687,6 +688,7 @@ static int __vendor_kernel_exit(bool module_exit)
 	vns_ipc_namespace_flush_work();
 	vns_ipc_default_exit();
 	vns_idmap_unlock_exit();
+	vns_idmap_vfs_exit();
 	LKM4CTR_INFO("vendor_kernel", "unloaded");
 	if (!module_exit && !was_quiescing)
 		shadow_hook_quiesce(false);

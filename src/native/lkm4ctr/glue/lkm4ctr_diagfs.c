@@ -1095,7 +1095,11 @@ static size_t lkm4ctr_diagfs_idmap_snprintf(const struct lkm4ctr_diagfs_info *in
 					    char *buf, size_t buflen)
 {
 	(void)info;
-	return vns_idmap_unlock_diag_snprintf(buf, buflen);
+	size_t len = vns_idmap_unlock_diag_snprintf(buf, buflen);
+
+	if (len < buflen)
+		len += vns_idmap_vfs_diag_snprintf(buf + len, buflen - len);
+	return len;
 }
 
 typedef size_t (*lkm4ctr_diagfs_render_fn)(const struct lkm4ctr_diagfs_info *info,

@@ -552,6 +552,14 @@ int vns_idmap_unlock_init(void);
 void vns_idmap_unlock_exit(void);
 size_t vns_idmap_unlock_diag_snprintf(char *buf, size_t buflen);
 
+/*
+ * glue/droid_idmap_vfs.c: mount_setattr + VFS identity conversion shims for
+ * idmapped mounts on 6.0..6.2 kernels running the vendored userns core.
+ */
+int vns_idmap_vfs_init(void);
+void vns_idmap_vfs_exit(void);
+size_t vns_idmap_vfs_diag_snprintf(char *buf, size_t buflen);
+
 void vns_nsfs_init(void);
 
 struct vns_task *vns_task_find(pid_t tgid);
