@@ -133,6 +133,11 @@ static void vns_setid_snap_save(struct vns_setid_snap *s)
 	s->securebits = cred->securebits;
 }
 
+static void vns_userns_cap_clear(kernel_cap_t *cap)
+{
+	memset(cap, 0, sizeof(*cap));
+}
+
 static long vns_setid_caps_fixup(struct user_namespace *ns,
 				 const struct vns_setid_snap *old, long ret)
 {
@@ -157,13 +162,13 @@ static long vns_setid_caps_fixup(struct user_namespace *ns,
 		   uid_eq(new->suid, root_uid);
 	if (old_root && !new_root) {
 		if (!(old->securebits & (1U << SECURE_KEEP_CAPS))) {
-			cap_clear(new->cap_permitted);
-			cap_clear(new->cap_effective);
+			vns_userns_cap_clear(&new->cap_permitted);
+			vns_userns_cap_clear(&new->cap_effective);
 		}
-		cap_clear(new->cap_ambient);
+		vns_userns_cap_clear(&new->cap_ambient);
 	}
 	if (uid_eq(old->euid, root_uid) && !uid_eq(new->euid, root_uid))
-		cap_clear(new->cap_effective);
+		vns_userns_cap_clear(&new->cap_effective);
 	if (!uid_eq(old->euid, root_uid) && uid_eq(new->euid, root_uid))
 		new->cap_effective = new->cap_permitted;
 	commit_creds(new);
