@@ -259,6 +259,7 @@ fsverity_get_digest
 generic_hwtstamp_get_lower
 generic_hwtstamp_set_lower
 get_device
+get_fs_type
 get_inode_acl
 get_pid_task
 get_random_bytes
@@ -385,6 +386,7 @@ printk
 proc_create_data
 proc_dointvec_minmax
 put_device
+put_filesystem
 put_pid
 put_unused_fd
 queue_delayed_work_on

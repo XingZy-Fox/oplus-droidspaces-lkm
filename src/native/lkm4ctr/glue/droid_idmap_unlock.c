@@ -140,13 +140,16 @@ int vns_idmap_unlock_init(void)
 		mutex_unlock(&droid_idmap_unlock_lock);
 		return -ENOMEM;
 	}
-	cursor = list;
-	while ((tok = strsep(&cursor, ",")) != NULL) {
+	for (cursor = list; cursor; ) {
 		struct file_system_type *fs;
 		struct droid_idmap_fs_entry *entry;
+		char *comma = strchr(cursor, ',');
 		int flags, new_flags;
 
-		tok = strim(tok);
+		if (comma)
+			*comma = '\0';
+		tok = strim(cursor);
+		cursor = comma ? comma + 1 : NULL;
 		if (!tok[0])
 			continue;
 		if (droid_idmap_entry_count >= DROID_IDMAP_UNLOCK_MAX_FS) {
