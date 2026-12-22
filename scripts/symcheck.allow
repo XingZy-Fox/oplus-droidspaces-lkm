@@ -485,3 +485,7 @@ xa_find
 xa_find_after
 xa_load
 xa_store
+__break_lease
+inode_newsize_ok
+notify_change
+security_inode_killpriv
