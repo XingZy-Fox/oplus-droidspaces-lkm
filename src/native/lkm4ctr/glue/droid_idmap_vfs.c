@@ -35,7 +35,9 @@
 #include <linux/cred.h>
 #include <linux/uaccess.h>
 #include <linux/uidgid.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
 #include <linux/mnt_idmapping.h>
+#endif
 #include <linux/ns_common.h>
 #include <linux/proc_ns.h>
 #include <linux/sched.h>
