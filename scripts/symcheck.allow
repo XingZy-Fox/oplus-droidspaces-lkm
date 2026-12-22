@@ -488,4 +488,3 @@ xa_store
 __break_lease
 inode_newsize_ok
 notify_change
-security_inode_killpriv

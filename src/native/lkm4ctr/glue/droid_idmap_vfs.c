@@ -216,6 +216,8 @@ static void (*real_setattr_copy)(struct user_namespace *, struct inode *,
 static int (*real_chown_common)(const struct path *, uid_t, gid_t);
 static long (*real_mount_setattr)(const struct pt_regs *);
 static bool (*droid_proc_ns_file_fn)(const struct file *);
+static int (*droid_security_inode_killpriv_fn)(struct user_namespace *,
+					       struct dentry *);
 
 static void droid_hook_generic_fillattr(struct user_namespace *mnt_userns,
 					struct inode *inode,
@@ -443,8 +445,11 @@ static int droid_hook_setattr_prepare(struct user_namespace *mnt_userns,
 
 kill_priv:
 	if (ia_valid & ATTR_KILL_PRIV) {
-		int error = security_inode_killpriv(mnt_userns, dentry);
+		int error = 0;
 
+		if (droid_security_inode_killpriv_fn)
+			error = droid_security_inode_killpriv_fn(mnt_userns,
+								dentry);
 		if (error)
 			return error;
 	}
@@ -807,6 +812,12 @@ int vns_idmap_vfs_init(void)
 	if (!droid_proc_ns_file_fn)
 		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
 			     "idmap vfs: proc_ns_file not resolved");
+	droid_security_inode_killpriv_fn =
+		(int (*)(struct user_namespace *, struct dentry *))
+		shadow_hook_resolve("security_inode_killpriv");
+	if (!droid_security_inode_killpriv_fn)
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
+			     "idmap vfs: security_inode_killpriv not exported; owner-mapped setattr skips it");
 
 	for (i = 0; i < ARRAY_SIZE(droid_idmap_hooks); i++) {
 		int ret = shadow_hook_install(&droid_idmap_hooks[i]);
@@ -853,6 +864,7 @@ void vns_idmap_vfs_exit(void)
 	}
 	droid_idmap_vfs_ready = false;
 	droid_proc_ns_file_fn = NULL;
+	droid_security_inode_killpriv_fn = NULL;
 	LKM4CTR_INFO(DROID_IDMAP_VFS_TAG, "idmap vfs shim removed");
 }
 
