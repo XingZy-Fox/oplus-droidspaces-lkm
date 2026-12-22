@@ -447,6 +447,18 @@ static __nocfi struct nsproxy *create_new_namespaces(unsigned long flags,
 			err = PTR_ERR(new_nsp->net_ns);
 			goto out_net;
 		}
+		/*
+		 * [NET-USERNS] copy_net_ns() was handed init_user_ns (above),
+		 * so net->user_ns is init_user_ns. sysfs mount checks
+		 * ns_capable(net->user_ns, CAP_SYS_ADMIN) via
+		 * net_current_may_mount(), which denies a task in a vendored
+		 * child userns. Re-home the fresh netns to the caller's userns
+		 * like the native kernel does; get/put_user_ns are no-ops
+		 * under CONFIG_USER_NS=n so there is no refcount to balance.
+		 */
+		if ((flags & CLONE_NEWNET) && user_ns &&
+		    user_ns != vns_real_init_user_ns)
+			WRITE_ONCE(new_nsp->net_ns->user_ns, user_ns);
 	} else {
 		/*
 		 * [BUILD-COMPAT] copy_net_ns unresolved (e.g. target kernel
