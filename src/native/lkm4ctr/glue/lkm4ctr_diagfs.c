@@ -420,6 +420,7 @@ enum lkm4ctr_diagfs_kind {
 	LKM4CTR_DIAG_HOTRELOAD_TRIGGER,
 	LKM4CTR_DIAG_HELPER_SCRIPT,
 	LKM4CTR_DIAG_README,
+	LKM4CTR_DIAG_IDMAP,
 	/* per-instance leaf under a dynamic ./mnt/resources or ./mnt/v/{ns,ipc} dir */
 	LKM4CTR_DIAG_DYN_INSTANCE,
 };
@@ -1090,6 +1091,13 @@ static size_t lkm4ctr_diagfs_readme_snprintf(const struct lkm4ctr_diagfs_info *i
 	return scnprintf(buf, buflen, "%s", lkm4ctr_readme_txt_data);
 }
 
+static size_t lkm4ctr_diagfs_idmap_snprintf(const struct lkm4ctr_diagfs_info *info,
+					    char *buf, size_t buflen)
+{
+	(void)info;
+	return vns_idmap_unlock_diag_snprintf(buf, buflen);
+}
+
 typedef size_t (*lkm4ctr_diagfs_render_fn)(const struct lkm4ctr_diagfs_info *info,
 						   char *buf, size_t buflen);
 
@@ -1124,6 +1132,8 @@ static lkm4ctr_diagfs_render_fn lkm4ctr_diagfs_render_for(enum lkm4ctr_diagfs_ki
 		return lkm4ctr_diagfs_helper_script_snprintf;
 	case LKM4CTR_DIAG_README:
 		return lkm4ctr_diagfs_readme_snprintf;
+	case LKM4CTR_DIAG_IDMAP:
+		return lkm4ctr_diagfs_idmap_snprintf;
 	case LKM4CTR_DIAG_DYN_INSTANCE:
 		return lkm4ctr_diagfs_dyn_instance_snprintf;
 	default:
@@ -2495,6 +2505,11 @@ static int lkm4ctr_diagfs_fill_v_dir(struct super_block *sb,
 		return ret;
 	ret = lkm4ctr_diagfs_create_checked(sb, dir, "resources", 0444,
 					    LKM4CTR_DIAG_SYSVIPC_RESOURCES,
+					    mod->tag, false, false, 0);
+	if (ret)
+		return ret;
+	ret = lkm4ctr_diagfs_create_checked(sb, dir, "idmap", 0444,
+					    LKM4CTR_DIAG_IDMAP,
 					    mod->tag, false, false, 0);
 	if (ret)
 		return ret;

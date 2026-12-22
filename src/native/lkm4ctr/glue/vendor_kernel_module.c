@@ -410,6 +410,11 @@ int vendor_kernel_init(void)
 			     "unavailable; missing native namespace entries will "
 			     "remain ENOENT");
 
+	/* Best-effort: grant FS_ALLOW_IDMAP to filesystems that need it on
+	 * kernels < 6.3. Never fails vendor_kernel_init().
+	 */
+	(void)vns_idmap_unlock_init();
+
 	/*
 	 * The translation hooks are needed only when the running kernel lacks
 	 * CONFIG_USER_NS, where its uid/gid syscalls return raw global IDs. Do
@@ -681,6 +686,7 @@ static int __vendor_kernel_exit(bool module_exit)
 	vns_user_ns_flush_work();
 	vns_ipc_namespace_flush_work();
 	vns_ipc_default_exit();
+	vns_idmap_unlock_exit();
 	LKM4CTR_INFO("vendor_kernel", "unloaded");
 	if (!module_exit && !was_quiescing)
 		shadow_hook_quiesce(false);

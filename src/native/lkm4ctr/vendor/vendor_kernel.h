@@ -544,6 +544,14 @@ enum vns_idmap_kind {
 };
 long vns_idmap_create_fd(pid_t pid, enum vns_idmap_kind kind);
 
+/*
+ * glue/droid_idmap_unlock.c: opt-in FS_ALLOW_IDMAP on kernels < 6.3 without
+ * the native userns core, for filesystems named in idmap_unlock_fs.
+ */
+int vns_idmap_unlock_init(void);
+void vns_idmap_unlock_exit(void);
+size_t vns_idmap_unlock_diag_snprintf(char *buf, size_t buflen);
+
 void vns_nsfs_init(void);
 
 struct vns_task *vns_task_find(pid_t tgid);
