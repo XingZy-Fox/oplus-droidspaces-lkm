@@ -594,6 +594,12 @@ static long droid_mount_setattr_idmap(const struct pt_regs *regs)
 		return real_mount_setattr(regs);
 	if (copy_from_user(&attr, uattr, sizeof(attr)))
 		return -EFAULT;
+	LKM4CTR_INFO(DROID_IDMAP_VFS_TAG,
+		     "idmap dbg: fd=%lu flags=%x usize=%zu set=%llx clr=%llx prop=%llx usfd=%llu",
+		     fd, flags, usize, (unsigned long long)attr.attr_set,
+		     (unsigned long long)attr.attr_clr,
+		     (unsigned long long)attr.propagation,
+		     (unsigned long long)attr.userns_fd);
 	if (!(attr.attr_set & MOUNT_ATTR_IDMAP))
 		return real_mount_setattr(regs);
 
@@ -619,8 +625,10 @@ static long droid_mount_setattr_idmap(const struct pt_regs *regs)
 		return -EPERM;
 
 	file = fget(fd);
-	if (!file)
+	if (!file) {
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG, "idmap dbg: fget(dfd=%lu) failed", fd);
 		return -EBADF;
+	}
 	if (!(file->f_mode & FMODE_PATH) ||
 	    file->f_path.dentry != file->f_path.mnt->mnt_root) {
 		fput(file);
@@ -637,6 +645,9 @@ static long droid_mount_setattr_idmap(const struct pt_regs *regs)
 
 	nsfile = fget((int)attr.userns_fd);
 	if (!nsfile) {
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
+			     "idmap dbg: fget(userns_fd=%llu) failed",
+			     (unsigned long long)attr.userns_fd);
 		fput(file);
 		return -EBADF;
 	}
