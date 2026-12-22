@@ -220,6 +220,7 @@ static long (*real_mount_setattr)(const struct pt_regs *);
 static bool (*droid_proc_ns_file_fn)(const struct file *);
 static int (*droid_security_inode_killpriv_fn)(struct user_namespace *,
 					       struct dentry *);
+static int (*droid_security_inode_permission_fn)(struct inode *, int);
 
 static void droid_hook_generic_fillattr(struct user_namespace *mnt_userns,
 					struct inode *inode,
@@ -340,7 +341,9 @@ static int droid_hook_inode_permission(struct user_namespace *mnt_userns,
 		ret = droid_idmap_permission(mnt_userns, inode, mask);
 	if (ret)
 		return ret;
-	return security_inode_permission(inode, mask);
+	if (droid_security_inode_permission_fn)
+		return droid_security_inode_permission_fn(inode, mask);
+	return 0;
 }
 
 static bool droid_idmap_owner_or_capable(struct user_namespace *mnt_userns,
@@ -867,6 +870,12 @@ int vns_idmap_vfs_init(void)
 	if (!droid_security_inode_killpriv_fn)
 		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
 			     "idmap vfs: security_inode_killpriv not exported; owner-mapped setattr skips it");
+	droid_security_inode_permission_fn =
+		(int (*)(struct inode *, int))
+		shadow_hook_resolve("security_inode_permission");
+	if (!droid_security_inode_permission_fn)
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
+			     "idmap vfs: security_inode_permission not exported; owner-mapped permission skips it");
 
 	for (i = 0; i < ARRAY_SIZE(droid_idmap_hooks); i++) {
 		int ret = shadow_hook_install(&droid_idmap_hooks[i]);
@@ -915,6 +924,7 @@ void vns_idmap_vfs_exit(void)
 	droid_idmap_vfs_ready = false;
 	droid_proc_ns_file_fn = NULL;
 	droid_security_inode_killpriv_fn = NULL;
+	droid_security_inode_permission_fn = NULL;
 	LKM4CTR_INFO(DROID_IDMAP_VFS_TAG, "idmap vfs shim removed");
 }
 
