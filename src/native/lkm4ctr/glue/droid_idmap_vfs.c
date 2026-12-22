@@ -207,6 +207,8 @@ static int (*real_generic_permission)(struct user_namespace *, struct inode *,
 				      int);
 static bool (*real_inode_owner_or_capable)(struct user_namespace *,
 					   const struct inode *);
+static int (*real_inode_permission)(struct user_namespace *, struct inode *,
+				    int);
 static void (*real_inode_init_owner)(struct user_namespace *, struct inode *,
 				     const struct inode *, umode_t);
 static int (*real_setattr_prepare)(struct user_namespace *, struct dentry *,
@@ -298,6 +300,47 @@ static int droid_hook_generic_permission(struct user_namespace *mnt_userns,
 	if (!droid_idmap_inode_mapped(mnt_userns, inode))
 		return real_generic_permission(mnt_userns, inode, mask);
 	return droid_idmap_permission(mnt_userns, inode, mask);
+}
+
+/*
+ * generic_permission() is inlined into inode_permission() by the GKI LTO
+ * build, so the generic_permission hook alone is not reached from path
+ * lookup.  Hook the out-of-line inode_permission() and do the mapped checks
+ * here for idmapped mounts.
+ */
+static int droid_hook_inode_permission(struct user_namespace *mnt_userns,
+				       struct inode *inode, int mask)
+{
+	int ret;
+
+	if (!droid_idmap_inode_mapped(mnt_userns, inode))
+		return real_inode_permission(mnt_userns, inode, mask);
+
+	if (unlikely(mask & MAY_WRITE)) {
+		umode_t mode = inode->i_mode;
+		kuid_t uid = droid_idmap_kuid_to_mnt(mnt_userns,
+						     inode->i_sb->s_user_ns,
+						     inode->i_uid);
+		kgid_t gid = droid_idmap_kgid_to_mnt(mnt_userns,
+						     inode->i_sb->s_user_ns,
+						     inode->i_gid);
+
+		if (sb_rdonly(inode->i_sb) &&
+		    (S_ISREG(mode) || S_ISDIR(mode) || S_ISLNK(mode)))
+			return -EROFS;
+		if (IS_IMMUTABLE(inode))
+			return -EPERM;
+		if (!uid_valid(uid) || !gid_valid(gid))
+			return -EACCES;
+	}
+
+	if (inode->i_op->permission)
+		ret = inode->i_op->permission(mnt_userns, inode, mask);
+	else
+		ret = droid_idmap_permission(mnt_userns, inode, mask);
+	if (ret)
+		return ret;
+	return security_inode_permission(inode, mask);
 }
 
 static bool droid_idmap_owner_or_capable(struct user_namespace *mnt_userns,
@@ -745,6 +788,9 @@ static const char * const droid_generic_permission_names[] = {
 static const char * const droid_inode_owner_or_capable_names[] = {
 	"inode_owner_or_capable", NULL,
 };
+static const char * const droid_inode_permission_names[] = {
+	"inode_permission", NULL,
+};
 static const char * const droid_inode_init_owner_names[] = {
 	"inode_init_owner", NULL,
 };
@@ -780,6 +826,8 @@ static struct shadow_hook droid_idmap_hooks[] = {
 	SHADOW_HOOK(droid_inode_owner_or_capable_names,
 		    droid_hook_inode_owner_or_capable,
 		    &real_inode_owner_or_capable),
+	SHADOW_HOOK(droid_inode_permission_names,
+		    droid_hook_inode_permission, &real_inode_permission),
 	SHADOW_HOOK(droid_inode_init_owner_names,
 		    droid_hook_inode_init_owner, &real_inode_init_owner),
 	SHADOW_HOOK(droid_setattr_prepare_names,
@@ -834,6 +882,7 @@ int vns_idmap_vfs_init(void)
 
 	if (!real_mount_setattr || !real_generic_fillattr ||
 	    !real_generic_permission || !real_inode_owner_or_capable ||
+	    !real_inode_permission ||
 	    !real_inode_init_owner || !real_setattr_prepare ||
 	    !real_setattr_copy || !real_chown_common) {
 		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
