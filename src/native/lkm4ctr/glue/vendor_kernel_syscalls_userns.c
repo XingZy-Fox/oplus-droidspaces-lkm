@@ -47,6 +47,7 @@
 #include <linux/cred.h>
 #include <linux/uidgid.h>
 #include <linux/capability.h>
+#include <linux/securebits.h>
 #include <asm/ptrace.h>
 
 #include "../vendor/vendor_kernel.h"
@@ -105,6 +106,69 @@ static void vns_userns_set_arg2(struct pt_regs *regs, unsigned long v) { regs->d
 #else
 #error "vendor_kernel: unsupported architecture"
 #endif
+
+/*
+ * With CONFIG_USER_NS=n, the real setuid()/setresuid() path runs
+ * cap_emulate_setxuid() against identity make_kuid() stubs, so a switch to
+ * the vendored namespace's root id looks like a switch away from global
+ * root and clears caps.  Re-run the same emulation with the namespace's
+ * root ids after the real syscall succeeds.
+ */
+struct vns_setid_snap {
+	kuid_t uid, euid, suid;
+	kernel_cap_t permitted, effective, ambient;
+	unsigned int securebits;
+};
+
+static void vns_setid_snap_save(struct vns_setid_snap *s)
+{
+	const struct cred *cred = current_cred();
+
+	s->uid = cred->uid;
+	s->euid = cred->euid;
+	s->suid = cred->suid;
+	s->permitted = cred->cap_permitted;
+	s->effective = cred->cap_effective;
+	s->ambient = cred->cap_ambient;
+	s->securebits = cred->securebits;
+}
+
+static long vns_setid_caps_fixup(struct user_namespace *ns,
+				 const struct vns_setid_snap *old, long ret)
+{
+	struct cred *new;
+	kuid_t root_uid;
+	bool old_root, new_root;
+
+	if (ret || (old->securebits & (1U << SECURE_NO_SETUID_FIXUP)))
+		return ret;
+	root_uid = vns_make_kuid(ns, 0);
+	if (!uid_valid(root_uid))
+		return ret;
+	new = prepare_creds();
+	if (!new)
+		return ret;
+	new->cap_permitted = old->permitted;
+	new->cap_effective = old->effective;
+	new->cap_ambient = old->ambient;
+	old_root = uid_eq(old->uid, root_uid) || uid_eq(old->euid, root_uid) ||
+		   uid_eq(old->suid, root_uid);
+	new_root = uid_eq(new->uid, root_uid) || uid_eq(new->euid, root_uid) ||
+		   uid_eq(new->suid, root_uid);
+	if (old_root && !new_root) {
+		if (!(old->securebits & (1U << SECURE_KEEP_CAPS))) {
+			cap_clear(new->cap_permitted);
+			cap_clear(new->cap_effective);
+		}
+		cap_clear(new->cap_ambient);
+	}
+	if (uid_eq(old->euid, root_uid) && !uid_eq(new->euid, root_uid))
+		cap_clear(new->cap_effective);
+	if (!uid_eq(old->euid, root_uid) && uid_eq(new->euid, root_uid))
+		new->cap_effective = new->cap_permitted;
+	commit_creds(new);
+	return ret;
+}
 
 /* ---- getters ---- */
 
@@ -212,7 +276,9 @@ static long vendor_kernel_hook_setuid(const struct pt_regs *regs)
 {
 	struct pt_regs regs_copy = *regs;
 	struct user_namespace *ns = vns_current_user_ns();
+	struct vns_setid_snap snap;
 	kuid_t kuid;
+	long ret;
 
 	if (ns == vns_real_init_user_ns)
 		return real_sys_setuid(regs);
@@ -220,8 +286,10 @@ static long vendor_kernel_hook_setuid(const struct pt_regs *regs)
 	kuid = vns_make_kuid(ns, (uid_t)vns_userns_arg0(regs));
 	if (!uid_valid(kuid))
 		return -EINVAL;
+	vns_setid_snap_save(&snap);
 	vns_userns_set_arg0(&regs_copy, (unsigned long)(uid_t)__kuid_val(kuid));
-	return real_sys_setuid(&regs_copy);
+	ret = real_sys_setuid(&regs_copy);
+	return vns_setid_caps_fixup(ns, &snap, ret);
 }
 
 static long vendor_kernel_hook_setgid(const struct pt_regs *regs)
@@ -247,6 +315,7 @@ static long vendor_kernel_hook_setreuid(const struct pt_regs *regs)
 	uid_t ruid = (uid_t)vns_userns_arg0(regs);
 	uid_t euid = (uid_t)vns_userns_arg1(regs);
 	kuid_t k;
+	struct vns_setid_snap snap;
 
 	if (ns == vns_real_init_user_ns)
 		return real_sys_setreuid(regs);
@@ -263,7 +332,8 @@ static long vendor_kernel_hook_setreuid(const struct pt_regs *regs)
 			return -EINVAL;
 		vns_userns_set_arg1(&regs_copy, (unsigned long)(uid_t)__kuid_val(k));
 	}
-	return real_sys_setreuid(&regs_copy);
+	vns_setid_snap_save(&snap);
+	return vns_setid_caps_fixup(ns, &snap, real_sys_setreuid(&regs_copy));
 }
 
 static long vendor_kernel_hook_setregid(const struct pt_regs *regs)
@@ -300,6 +370,7 @@ static long vendor_kernel_hook_setresuid(const struct pt_regs *regs)
 	uid_t euid = (uid_t)vns_userns_arg1(regs);
 	uid_t suid = (uid_t)vns_userns_arg2(regs);
 	kuid_t k;
+	struct vns_setid_snap snap;
 
 	if (ns == vns_real_init_user_ns)
 		return real_sys_setresuid(regs);
@@ -322,7 +393,8 @@ static long vendor_kernel_hook_setresuid(const struct pt_regs *regs)
 			return -EINVAL;
 		vns_userns_set_arg2(&regs_copy, (unsigned long)(uid_t)__kuid_val(k));
 	}
-	return real_sys_setresuid(&regs_copy);
+	vns_setid_snap_save(&snap);
+	return vns_setid_caps_fixup(ns, &snap, real_sys_setresuid(&regs_copy));
 }
 
 static long vendor_kernel_hook_setresgid(const struct pt_regs *regs)
