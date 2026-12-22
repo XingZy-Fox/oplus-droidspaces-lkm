@@ -80,8 +80,8 @@ static void droid_idmap_clear_entries(void)
 	int i;
 
 	for (i = 0; i < droid_idmap_entry_count; i++) {
-		if (droid_idmap_entries[i].fs)
-			put_filesystem(droid_idmap_entries[i].fs);
+		if (droid_idmap_entries[i].fs && droid_idmap_entries[i].fs->owner)
+			module_put(droid_idmap_entries[i].fs->owner);
 		droid_idmap_entries[i].fs = NULL;
 	}
 	droid_idmap_entry_count = 0;
@@ -178,7 +178,8 @@ int vns_idmap_unlock_init(void)
 		if (flags & FS_ALLOW_IDMAP) {
 			entry->native = true;
 			entry->new_flags = flags;
-			put_filesystem(fs);
+			if (fs->owner)
+				module_put(fs->owner);
 			LKM4CTR_INFO(DROID_IDMAP_UNLOCK_TAG,
 				     "idmap unlock: %s already sets FS_ALLOW_IDMAP (fs_flags=0x%x)",
 				     entry->name, flags);
