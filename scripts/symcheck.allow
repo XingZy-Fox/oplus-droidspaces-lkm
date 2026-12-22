@@ -486,5 +486,6 @@ xa_find_after
 xa_load
 xa_store
 __break_lease
+fget_raw
 inode_newsize_ok
 notify_change
