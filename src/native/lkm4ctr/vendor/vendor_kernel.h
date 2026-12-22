@@ -581,6 +581,8 @@ bool vendor_kernel_required_lifecycle_hooks_ready(void);
 extern struct shadow_hook *vendor_kernel_ipc_hooks[];
 extern struct shadow_hook *vendor_kernel_procfs_hooks[];
 extern struct shadow_hook *vendor_kernel_userns_hooks[];
+/* Resolve the groups helpers used by the vendored-namespace setgroups hook. */
+int vns_userns_setgroups_prepare(void);
 
 /* compat layer (glue/vendor_kernel_compat.c) */
 extern struct ucounts vns_ucounts_stub;

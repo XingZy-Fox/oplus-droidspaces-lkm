@@ -46,10 +46,12 @@
 #include <linux/uaccess.h>
 #include <linux/cred.h>
 #include <linux/uidgid.h>
+#include <linux/capability.h>
 #include <asm/ptrace.h>
 
 #include "../vendor/vendor_kernel.h"
 #include "shadow_hook.h"
+#include "lkm4ctr_log.h"
 
 static long (*real_sys_getuid)(const struct pt_regs *regs);
 static long (*real_sys_geteuid)(const struct pt_regs *regs);
@@ -63,6 +65,11 @@ static long (*real_sys_setreuid)(const struct pt_regs *regs);
 static long (*real_sys_setregid)(const struct pt_regs *regs);
 static long (*real_sys_setresuid)(const struct pt_regs *regs);
 static long (*real_sys_setresgid)(const struct pt_regs *regs);
+static long (*real_sys_setgroups)(const struct pt_regs *regs);
+
+static struct group_info *(*vns_groups_alloc)(int);
+static void (*vns_groups_free)(struct group_info *);
+static int (*vns_set_current_groups)(struct group_info *);
 
 #define VNS_USERNS_SYSCALL_NAMES(sym) \
 	{ "__arm64_sys_" sym, "__x64_sys_" sym, "sys_" sym, NULL, }
@@ -79,6 +86,7 @@ static const char * const vendor_kernel_setreuid_names[] = VNS_USERNS_SYSCALL_NA
 static const char * const vendor_kernel_setregid_names[] = VNS_USERNS_SYSCALL_NAMES("setregid");
 static const char * const vendor_kernel_setresuid_names[] = VNS_USERNS_SYSCALL_NAMES("setresuid");
 static const char * const vendor_kernel_setresgid_names[] = VNS_USERNS_SYSCALL_NAMES("setresgid");
+static const char * const vendor_kernel_setgroups_names[] = VNS_USERNS_SYSCALL_NAMES("setgroups");
 
 #if defined(CONFIG_ARM64)
 static unsigned long vns_userns_arg0(const struct pt_regs *regs) { return regs->regs[0]; }
@@ -350,6 +358,67 @@ static long vendor_kernel_hook_setresgid(const struct pt_regs *regs)
 	return real_sys_setresgid(&regs_copy);
 }
 
+/*
+ * CONFIG_USER_NS=n compiles may_setgroups() to ns_capable_setid() against
+ * &init_user_ns, which rejects a task whose cred->user_ns is a vendored
+ * namespace.  Do the check against the task's own namespace and install the
+ * translated groups through set_current_groups() instead.
+ */
+static long vendor_kernel_hook_setgroups(const struct pt_regs *regs)
+{
+	struct user_namespace *ns = vns_current_user_ns();
+	int gidsetsize = (int)vns_userns_arg0(regs);
+	gid_t __user *grouplist = (gid_t __user *)vns_userns_arg1(regs);
+	struct group_info *gi;
+	gid_t gid;
+	kgid_t kgid;
+	int i, ret;
+
+	if (ns == vns_real_init_user_ns || !vns_groups_alloc)
+		return real_sys_setgroups(regs);
+
+	if (!cap_raised(current_cred()->cap_effective, CAP_SETGID))
+		return -EPERM;
+	if ((unsigned)gidsetsize > NGROUPS_MAX)
+		return -EINVAL;
+
+	gi = vns_groups_alloc(gidsetsize);
+	if (!gi)
+		return -ENOMEM;
+	for (i = 0; i < gidsetsize; i++) {
+		if (get_user(gid, grouplist + i)) {
+			ret = -EFAULT;
+			goto out;
+		}
+		kgid = vns_make_kgid(ns, gid);
+		if (!gid_valid(kgid)) {
+			ret = -EINVAL;
+			goto out;
+		}
+		gi->gid[i] = kgid;
+	}
+	ret = vns_set_current_groups(gi);
+out:
+	vns_groups_free(gi);
+	return ret;
+}
+
+int vns_userns_setgroups_prepare(void)
+{
+	vns_groups_alloc = (struct group_info *(*)(int))
+		shadow_hook_resolve("groups_alloc");
+	vns_groups_free = (void (*)(struct group_info *))
+		shadow_hook_resolve("groups_free");
+	vns_set_current_groups = (int (*)(struct group_info *))
+		shadow_hook_resolve("set_current_groups");
+	if (!vns_groups_alloc || !vns_groups_free || !vns_set_current_groups) {
+		LKM4CTR_WARN("vendor_kernel",
+			     "setgroups emulation unavailable: groups helpers not resolved");
+		return -ENOENT;
+	}
+	return 0;
+}
+
 static struct shadow_hook vendor_kernel_getuid_hook =
 	SHADOW_HOOK(vendor_kernel_getuid_names, vendor_kernel_hook_getuid, &real_sys_getuid);
 static struct shadow_hook vendor_kernel_geteuid_hook =
@@ -374,6 +443,8 @@ static struct shadow_hook vendor_kernel_setresuid_hook =
 	SHADOW_HOOK(vendor_kernel_setresuid_names, vendor_kernel_hook_setresuid, &real_sys_setresuid);
 static struct shadow_hook vendor_kernel_setresgid_hook =
 	SHADOW_HOOK(vendor_kernel_setresgid_names, vendor_kernel_hook_setresgid, &real_sys_setresgid);
+static struct shadow_hook vendor_kernel_setgroups_hook =
+	SHADOW_HOOK(vendor_kernel_setgroups_names, vendor_kernel_hook_setgroups, &real_sys_setgroups);
 
 struct shadow_hook *vendor_kernel_userns_hooks[] = {
 	&vendor_kernel_getuid_hook,
@@ -388,5 +459,6 @@ struct shadow_hook *vendor_kernel_userns_hooks[] = {
 	&vendor_kernel_setregid_hook,
 	&vendor_kernel_setresuid_hook,
 	&vendor_kernel_setresgid_hook,
+	&vendor_kernel_setgroups_hook,
 	NULL,
 };

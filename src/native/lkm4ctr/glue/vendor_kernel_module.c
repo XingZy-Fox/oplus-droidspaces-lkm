@@ -435,8 +435,10 @@ int vendor_kernel_init(void)
 			LKM4CTR_WARN("vendor_kernel",
 				     "failed to install uid/gid getter/setter syscall hooks (%d); unmapped global IDs may be exposed",
 				     hooked);
-		else
+		else {
 			total_hooked += hooked;
+			(void)vns_userns_setgroups_prepare();
+		}
 	}
 
 	/*
