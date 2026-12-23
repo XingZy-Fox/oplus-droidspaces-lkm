@@ -147,17 +147,31 @@ static __nocfi int droid_lkm_devtmpfs_unregister(struct file_system_type *type)
 static bool droid_lkm_devtmpfs_cfi_off(void)
 {
 	const u32 ret = 0xd65f03c0;
+	const u32 mov_w0_1 = 0xd2800020;
 	unsigned long fn;
 	u32 insn = 0;
 
 	fn = hk_resolve("__cfi_slowpath_diag");
 	if (!fn)
 		fn = hk_resolve("__cfi_check_fail");
+	if (fn) {
+		if (copy_from_kernel_nofault(&insn, (void *)fn, sizeof(insn)))
+			return false;
+		if (insn == ret)
+			return true;
+	}
+
+	/*
+	 * arm64 KCFI does not expose the x86 control-flow symbols; its BRK
+	 * handler (cfi_handler) ends up in report_cfi_failure(), which
+	 * hk_cfi_bypass() patches to return BUG_TRAP_TYPE_WARN (mov w0, #1).
+	 */
+	fn = hk_resolve("report_cfi_failure");
 	if (!fn)
 		return false;
 	if (copy_from_kernel_nofault(&insn, (void *)fn, sizeof(insn)))
 		return false;
-	return insn == ret;
+	return insn == mov_w0_1;
 }
 
 static struct task_struct *droid_lkm_devtmpfs_thread;
