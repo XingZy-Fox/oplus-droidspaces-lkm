@@ -30,6 +30,7 @@
  */
 #include <linux/kernel.h>
 #include <linux/errno.h>
+#include <linux/fs.h>
 #include <linux/hashtable.h>
 #include <linux/uaccess.h>
 #include <linux/ctype.h>
@@ -736,6 +737,131 @@ static struct shadow_hook vendor_kernel_proc_ns_dir_lookup_hook =
 		    vendor_kernel_hook_proc_ns_dir_lookup,
 		    &vns_real_proc_ns_dir_lookup);
 
+/*
+ * Kernels built without CONFIG_IPC_NS/CONFIG_PID_NS/CONFIG_USER_NS omit
+ * those entries from ns_entries[], so getdents() on /proc/<pid>/ns never
+ * lists them even though the lookup hook above can instantiate them.
+ * Append the missing names past a private offset range once the native
+ * walk has been exhausted.  The native end position is learned once per
+ * boot by a dry-run readdir with an always-accepting actor.
+ */
+#define VNS_PROC_NS_EXTRA_POS_BASE	((loff_t)0x40000000)
+#define VNS_PROC_NS_EXTRA_INO_BASE	0x40000000ULL
+
+typedef int (*vns_proc_ns_dir_readdir_fn_t)(struct file *,
+					    struct dir_context *);
+static vns_proc_ns_dir_readdir_fn_t vns_real_proc_ns_dir_readdir;
+static loff_t vns_proc_ns_native_end;
+
+struct vns_proc_ns_extra {
+	const char *name;
+	bool (*active)(void);
+};
+
+static bool vns_proc_ns_extra_ipc_active(void)
+{
+	return !vns_proc_native_ipc_ns;
+}
+
+static bool vns_proc_ns_extra_pid_active(void)
+{
+	return !READ_ONCE(vns_pidns_runtime_supported);
+}
+
+static bool vns_proc_ns_extra_user_active(void)
+{
+	return !vns_native_userns_core_is_available() &&
+	       vns_proc_init_user_ns_ops_ensure(current);
+}
+
+static const struct vns_proc_ns_extra vns_proc_ns_extras[] = {
+	{ VNS_PROC_NS_IPC_NAME,			vns_proc_ns_extra_ipc_active },
+	{ VNS_PROC_NS_PID_NAME,			vns_proc_ns_extra_pid_active },
+	{ VNS_PROC_NS_PID_FOR_CHILDREN_NAME,	vns_proc_ns_extra_pid_active },
+	{ VNS_PROC_NS_USER_NAME,		vns_proc_ns_extra_user_active },
+};
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
+static int vns_proc_ns_probe_actor(struct dir_context *ctx, const char *name,
+				   int namelen, loff_t offset, u64 ino,
+				   unsigned int d_type)
+{
+	return 0;
+}
+#else
+static bool vns_proc_ns_probe_actor(struct dir_context *ctx, const char *name,
+				    int namelen, loff_t offset, u64 ino,
+				    unsigned int d_type)
+{
+	return true;
+}
+#endif
+
+static loff_t vns_proc_ns_native_end_get(struct file *file)
+{
+	loff_t end = READ_ONCE(vns_proc_ns_native_end);
+	struct dir_context probe = {
+		.actor = vns_proc_ns_probe_actor,
+		.pos = 2,
+	};
+
+	if (end >= 2)
+		return end;
+	vns_real_proc_ns_dir_readdir(file, &probe);
+	if (probe.pos >= 2) {
+		WRITE_ONCE(vns_proc_ns_native_end, probe.pos);
+		end = probe.pos;
+	}
+	return end;
+}
+
+static int vendor_kernel_hook_proc_ns_dir_readdir(struct file *file,
+						  struct dir_context *ctx)
+{
+	loff_t native_end;
+	size_t idx;
+	int err;
+
+	err = vns_real_proc_ns_dir_readdir(file, ctx);
+	if (err)
+		return err;
+	if (!vns_proc_ns_entry_fallback_ready ||
+	    !vendor_kernel_proc_ns_dir_lookup_hook.installed)
+		return 0;
+	if (ctx->pos < VNS_PROC_NS_EXTRA_POS_BASE) {
+		native_end = vns_proc_ns_native_end_get(file);
+		if (native_end < 2 || ctx->pos < native_end)
+			return 0;
+		ctx->pos = VNS_PROC_NS_EXTRA_POS_BASE;
+	}
+	idx = (size_t)(ctx->pos - VNS_PROC_NS_EXTRA_POS_BASE);
+	while (idx < ARRAY_SIZE(vns_proc_ns_extras)) {
+		const struct vns_proc_ns_extra *extra = &vns_proc_ns_extras[idx];
+
+		if (!extra->active()) {
+			ctx->pos++;
+			idx++;
+			continue;
+		}
+		if (!dir_emit(ctx, extra->name, strlen(extra->name),
+			      VNS_PROC_NS_EXTRA_INO_BASE + idx, DT_LNK))
+			break;
+		ctx->pos++;
+		idx++;
+	}
+	return 0;
+}
+
+static const char * const vendor_kernel_proc_ns_dir_readdir_names[] = {
+	"proc_ns_dir_readdir",
+	NULL,
+};
+
+static struct shadow_hook vendor_kernel_proc_ns_dir_readdir_hook =
+	SHADOW_HOOK(vendor_kernel_proc_ns_dir_readdir_names,
+		    vendor_kernel_hook_proc_ns_dir_readdir,
+		    &vns_real_proc_ns_dir_readdir);
+
 bool vns_procfs_compat_active(void)
 {
 	bool needs_fallback = !vns_proc_native_ipc_ns ||
@@ -1009,6 +1135,7 @@ static struct shadow_hook vendor_kernel_open_hook =
 
 struct shadow_hook *vendor_kernel_procfs_hooks[] = {
 	&vendor_kernel_proc_ns_dir_lookup_hook,
+	&vendor_kernel_proc_ns_dir_readdir_hook,
 	&vendor_kernel_openat2_hook,
 	&vendor_kernel_openat_hook,
 	&vendor_kernel_open_hook,

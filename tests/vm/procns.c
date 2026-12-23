@@ -5,6 +5,7 @@
  * loaded; passes on kernels that already print the lines natively.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
@@ -119,6 +120,41 @@ static void check_ns_link(const char *path)
 	CHECK(buf[n - 1] == ']');
 }
 
+/* Every namespace entry that resolves must also be enumerated by readdir. */
+static void check_ns_listed(const char *name)
+{
+	char path[64];
+	struct dirent *de;
+	struct stat st;
+	DIR *dir;
+	int found = 0;
+
+	snprintf(path, sizeof(path), "/proc/self/ns/%s", name);
+	if (lstat(path, &st) != 0)
+		return;
+	dir = opendir("/proc/self/ns");
+	CHECK(dir != NULL);
+	while ((de = readdir(dir)) != NULL) {
+		if (!strcmp(de->d_name, name)) {
+			found = 1;
+			break;
+		}
+	}
+	closedir(dir);
+	CHECK(found == 1);
+}
+
+static void check_ns_listing(void)
+{
+	static const char * const names[] = {
+		"ipc", "pid", "pid_for_children", "user",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		check_ns_listed(names[i]);
+}
+
 int main(void)
 {
 	int expected[4] = { (int)getpid(), (int)getpid(), (int)getpgrp(),
@@ -129,6 +165,7 @@ int main(void)
 	/* Single level: every line has exactly the init-namespace value. */
 	check_status(expected, 1);
 	check_ns_link("/proc/self/ns/pid_for_children");
+	check_ns_listing();
 
 	/* Nested pid namespace: the grandchild is pid 1 in the new namespace
 	 * and its pid struct carries two levels, so every NS* line must list
@@ -150,6 +187,7 @@ int main(void)
 			CHECK(getpid() == 1);
 			check_ns_link("/proc/self/ns/pid");
 			check_ns_link("/proc/self/ns/pid_for_children");
+			check_ns_listing();
 			read_status(buf, sizeof(buf));
 			line = find_line(buf, "NSpid:");
 			CHECK(line != NULL);
