@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -101,6 +102,23 @@ static void check_status(const int *expected, int count)
 	}
 }
 
+static void check_ns_link(const char *path)
+{
+	char buf[128];
+	struct stat st;
+	ssize_t n;
+
+	CHECK(lstat(path, &st) == 0);
+	CHECK(S_ISLNK(st.st_mode));
+	CHECK(stat(path, &st) == 0);
+	CHECK(st.st_ino != 0);
+	n = readlink(path, buf, sizeof(buf) - 1);
+	CHECK(n > 5);
+	buf[n] = '\0';
+	CHECK(!strncmp(buf, "pid:[", 5));
+	CHECK(buf[n - 1] == ']');
+}
+
 int main(void)
 {
 	int expected[4] = { (int)getpid(), (int)getpid(), (int)getpgrp(),
@@ -110,6 +128,7 @@ int main(void)
 
 	/* Single level: every line has exactly the init-namespace value. */
 	check_status(expected, 1);
+	check_ns_link("/proc/self/ns/pid_for_children");
 
 	/* Nested pid namespace: the grandchild is pid 1 in the new namespace
 	 * and its pid struct carries two levels, so every NS* line must list
@@ -129,6 +148,8 @@ int main(void)
 			int vals[8];
 
 			CHECK(getpid() == 1);
+			check_ns_link("/proc/self/ns/pid");
+			check_ns_link("/proc/self/ns/pid_for_children");
 			read_status(buf, sizeof(buf));
 			line = find_line(buf, "NSpid:");
 			CHECK(line != NULL);

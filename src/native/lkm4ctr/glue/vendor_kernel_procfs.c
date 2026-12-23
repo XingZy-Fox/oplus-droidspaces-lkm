@@ -56,6 +56,7 @@
 
 #define VNS_PROC_NS_IPC_NAME	"ipc"
 #define VNS_PROC_NS_PID_NAME	"pid"
+#define VNS_PROC_NS_PID_FOR_CHILDREN_NAME	"pid_for_children"
 /*
  * user 条目同样受 #ifdef CONFIG_USER_NS 保护：fs/proc/namespaces.c 的
  * ns_entries[] 里 &userns_operations 那一项在 CONFIG_USER_NS=n 时根本
@@ -663,6 +664,11 @@ static struct dentry *vendor_kernel_hook_proc_ns_dir_lookup(
 			   dentry->d_name.len)) {
 		native = READ_ONCE(vns_pidns_runtime_supported);
 		ns_ops = &vns_pidns_operations;
+	} else if (dentry->d_name.len == strlen(VNS_PROC_NS_PID_FOR_CHILDREN_NAME) &&
+		   !memcmp(dentry->d_name.name, VNS_PROC_NS_PID_FOR_CHILDREN_NAME,
+			   dentry->d_name.len)) {
+		native = READ_ONCE(vns_pidns_runtime_supported);
+		ns_ops = &vns_pidns_for_children_operations;
 	} else if (dentry->d_name.len == strlen(VNS_PROC_NS_USER_NAME) &&
 		   !memcmp(dentry->d_name.name, VNS_PROC_NS_USER_NAME,
 			   dentry->d_name.len)) {
@@ -698,7 +704,8 @@ static struct dentry *vendor_kernel_hook_proc_ns_dir_lookup(
 		put_task_struct(task);
 		return res;
 	}
-	if (ns_ops == &vns_pidns_operations &&
+	if ((ns_ops == &vns_pidns_operations ||
+	     ns_ops == &vns_pidns_for_children_operations) &&
 	    !vns_procfs_compat_enable_init_pidns_ops(task)) {
 		kfree(candidate);
 		module_put(THIS_MODULE);
