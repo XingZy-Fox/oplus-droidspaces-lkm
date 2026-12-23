@@ -155,6 +155,34 @@ static void check_ns_listing(void)
 		check_ns_listed(names[i]);
 }
 
+/* Repeated lookups must reuse the cached procfs symlink inode (stable st_ino). */
+static void check_ns_stable(const char *name)
+{
+	char path[64];
+	struct stat a, b;
+
+	snprintf(path, sizeof(path), "/proc/self/ns/%s", name);
+	if (lstat(path, &a) != 0)
+		return;
+	CHECK(S_ISLNK(a.st_mode));
+	CHECK(lstat(path, &b) == 0);
+	CHECK(a.st_ino == b.st_ino);
+	CHECK(stat(path, &a) == 0);
+	CHECK(stat(path, &b) == 0);
+	CHECK(a.st_ino == b.st_ino);
+}
+
+static void check_ns_stability(void)
+{
+	static const char * const names[] = {
+		"ipc", "pid", "pid_for_children", "user",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		check_ns_stable(names[i]);
+}
+
 int main(void)
 {
 	int expected[4] = { (int)getpid(), (int)getpid(), (int)getpgrp(),
@@ -166,6 +194,7 @@ int main(void)
 	check_status(expected, 1);
 	check_ns_link("/proc/self/ns/pid_for_children");
 	check_ns_listing();
+	check_ns_stability();
 
 	/* Nested pid namespace: the grandchild is pid 1 in the new namespace
 	 * and its pid struct carries two levels, so every NS* line must list
@@ -188,6 +217,7 @@ int main(void)
 			check_ns_link("/proc/self/ns/pid");
 			check_ns_link("/proc/self/ns/pid_for_children");
 			check_ns_listing();
+			check_ns_stability();
 			read_status(buf, sizeof(buf));
 			line = find_line(buf, "NSpid:");
 			CHECK(line != NULL);

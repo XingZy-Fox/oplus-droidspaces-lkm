@@ -14,9 +14,10 @@
  * VFS, LSM, ptrace, and nsfs handling is unchanged.
  * Since procfs inodes do not pin module-owned proc_ns_operations, each
  * fallback inode holds a module reference until proc_evict_inode() completes.
- * The created dentry is unhashed immediately so ordinary lookups do not
- * leave a cached inode pinning the module until unrelated dcache reclaim. If
- * a required helper or target-PID identity source is unavailable, the
+ * The created dentry stays hashed like a native procfs namespace symlink, so
+ * repeated lookups reuse the same procfs inode and keep st_ino stable until
+ * dcache reclaim evicts it. A cached inode keeps its module pin until then.
+ * If a required helper or target-PID identity source is unavailable, the
  * affected lookup remains fail-closed.
  *
  * No readlink/stat/open syscall result is fabricated for IPC/PID paths.
@@ -79,7 +80,6 @@ typedef int (*vns_proc_kern_path_fn_t)(const char *, unsigned int,
 				       struct path *);
 typedef void (*vns_proc_path_put_fn_t)(const struct path *);
 typedef void (*vns_proc_evict_inode_fn_t)(struct inode *);
-typedef void (*vns_proc_d_drop_fn_t)(struct dentry *);
 
 #define VNS_PROCFS_INODE_PIN_HASH_BITS 6
 #define VNS_PROCFS_TASK_PID_HASH_BITS 6
@@ -101,7 +101,6 @@ static vns_proc_get_task_pid_fn_t vns_proc_get_task_pid_real;
 static vns_proc_kern_path_fn_t vns_proc_kern_path_real;
 static vns_proc_path_put_fn_t vns_proc_path_put_real;
 static vns_proc_evict_inode_fn_t vns_proc_evict_inode_real;
-static vns_proc_d_drop_fn_t vns_proc_d_drop_real;
 static bool vns_proc_native_ipc_ns;
 static bool vns_proc_ns_entry_fallback_ready;
 static DEFINE_HASHTABLE(vns_procfs_inode_pins,
@@ -594,11 +593,9 @@ void vns_procfs_compat_resolve(void)
 		shadow_hook_resolve("path_put");
 	vns_proc_evict_inode_real = (vns_proc_evict_inode_fn_t)
 		shadow_hook_resolve("proc_evict_inode");
-	vns_proc_d_drop_real = (vns_proc_d_drop_fn_t)
-		shadow_hook_resolve("d_drop");
 	vns_proc_ns_entry_fallback_ready = vns_proc_ns_instantiate_real &&
 		vns_proc_kern_path_real && vns_proc_path_put_real &&
-		vns_proc_evict_inode_real && vns_proc_d_drop_real;
+		vns_proc_evict_inode_real;
 }
 
 int vns_procfs_compat_lifecycle_init(void)
@@ -722,8 +719,6 @@ static struct dentry *vendor_kernel_hook_proc_ns_dir_lookup(
 	}
 	inode = d_inode(res ? res : dentry);
 	vns_procfs_pin_inode(inode, candidate);
-	/* Avoid leaving a cached dentry whose operations point into this module. */
-	vns_proc_d_drop_real(res ? res : dentry);
 	return res;
 }
 
