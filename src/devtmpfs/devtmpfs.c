@@ -779,20 +779,14 @@ int droid_lkm_misc_devtmpfs_init(void)
 	hk_cfi_bypass();
 	if (!droid_lkm_devtmpfs_cfi_off()) {
 		/*
-		 * The bypass did not take: on 5.10/5.15 the kernel still checks the
-		 * runtime-resolved callbacks and the mount below panics
-		 * ("CFI failure (target: shmem_init_fs_context)"). Droidspaces only
-		 * needs the registered filesystem, so degrade to the probe=2 path
-		 * instead of crashing the boot.
+		 * CFI still enforced: do not register the type. With
+		 * droid_lkm_devtmpfs_mnt left NULL public_mount() returns -ENODEV
+		 * for every mount while /proc/filesystems advertises devtmpfs.
+		 * Leave it absent so Droidspaces falls back to tmpfs and the
+		 * doctor reports the real state.
 		 */
 		droid_lkm_misc_err("devtmpfs: CFI still enforced, skipping the internal mount self-test\n");
-		err = droid_lkm_devtmpfs_register(&droid_lkm_devtmpfs_type);
-		if (err) {
-			droid_lkm_misc_err("devtmpfs: register failed: %d\n", err);
-			return err;
-		}
-		droid_lkm_devtmpfs_registered = true;
-		droid_lkm_misc_info("devtmpfs: registered as \"devtmpfs\" (mount self-test skipped)\n");
+		droid_lkm_misc_report("devtmpfs", "unsupported", "CFI bypass unavailable");
 		return 0;
 	}
 

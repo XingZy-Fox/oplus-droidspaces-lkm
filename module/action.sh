@@ -228,9 +228,12 @@ if awk '{print $NF}' /proc/filesystems 2>/dev/null | grep -qx devtmpfs; then
     if mount -t devtmpfs devtmpfs /mnt/.dsp_devtest 2>/dev/null; then
         n=$(ls /mnt/.dsp_devtest 2>/dev/null | wc -l)
         umount /mnt/.dsp_devtest 2>/dev/null
+        rmdir /mnt/.dsp_devtest 2>/dev/null
+        echo "  [OK]   $(msg "$M_CAP_DEVTMPFS" "$n")"
+    else
+        rmdir /mnt/.dsp_devtest 2>/dev/null
+        echo "  [--]   ${M_CAP_DEVTMPFS_MNT}"
     fi
-    rmdir /mnt/.dsp_devtest 2>/dev/null
-    echo "  [OK]   $(msg "$M_CAP_DEVTMPFS" "$n")"
 else
     echo "  [--]   ${M_CAP_DEVTMPFS_NO}"
 fi
