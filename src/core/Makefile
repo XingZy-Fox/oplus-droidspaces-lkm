@@ -46,6 +46,7 @@ LKM4CTR_GLUE_OBJS := \
 	$(LKM4CTR)/glue/vendor_kernel_syscalls_userns.o \
 	$(LKM4CTR)/glue/vendor_kernel_procfs.o \
 	$(LKM4CTR)/glue/droid_procfs_userns.o \
+	$(LKM4CTR)/glue/droid_proc_pidns.o \
 	$(LKM4CTR)/glue/droid_idmap_unlock.o \
 	$(LKM4CTR)/glue/droid_idmap_vfs.o \
 	$(LKM4CTR)/glue/droid_overlay.o \

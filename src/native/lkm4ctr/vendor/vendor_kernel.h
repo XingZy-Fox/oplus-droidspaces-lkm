@@ -560,6 +560,13 @@ int vns_idmap_vfs_init(void);
 void vns_idmap_vfs_exit(void);
 size_t vns_idmap_vfs_diag_snprintf(char *buf, size_t buflen);
 
+/*
+ * glue/droid_proc_pidns.c: NSpid-family lines in /proc/<pid>/status on
+ * CONFIG_PID_NS=n kernels, where the kernel compiles that block out.
+ */
+int vns_proc_pidns_init(void);
+void vns_proc_pidns_exit(void);
+
 void vns_nsfs_init(void);
 
 struct vns_task *vns_task_find(pid_t tgid);

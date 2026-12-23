@@ -410,6 +410,11 @@ int vendor_kernel_init(void)
 			     "unavailable; missing native namespace entries will "
 			     "remain ENOENT");
 
+	/* Best-effort: add the NSpid lines the kernel omits when built
+	 * without CONFIG_PID_NS. Never fails vendor_kernel_init().
+	 */
+	(void)vns_proc_pidns_init();
+
 	/* Best-effort: grant FS_ALLOW_IDMAP to filesystems that need it on
 	 * kernels < 6.3. Never fails vendor_kernel_init().
 	 */
@@ -650,6 +655,7 @@ static int __vendor_kernel_exit(bool module_exit)
 	vendor_kernel_enabled = false;
 	vns_overlay_exit();
 	shadow_hook_remove_all(vendor_kernel_userns_hooks);
+	vns_proc_pidns_exit();
 	shadow_hook_remove_all(vendor_kernel_procfs_hooks);
 	vns_procfs_compat_lifecycle_exit();
 	shadow_hook_remove_all(vendor_kernel_ipc_hooks);

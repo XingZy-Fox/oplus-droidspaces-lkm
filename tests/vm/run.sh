@@ -49,6 +49,7 @@ docker run --rm -v "$root:/work" \
     $CC -static -O2 -Wall -Wextra -Werror -DDS_TEST_BPF_ITER="$DS_TEST_BPF_ITER" /work/tests/vm/pid-lifetimes.c -o /tmp/pid-lifetimes
     $CC -static -O2 -Wall -Wextra -Werror /work/tests/vm/pid-policy.c -o /tmp/pid-policy
     $CC -static -O2 -Wall -Wextra -Werror /work/tests/vm/preexisting-ipc.c -lrt -o /tmp/preexisting-ipc
+    $CC -static -O2 -Wall -Wextra -Werror /work/tests/vm/procns.c -o /tmp/procns
     mkdir -p /tmp/root/bin /tmp/root/dev /tmp/root/proc /tmp/root/sys
     cp /usr/local/bin/busybox-arm64 /tmp/root/bin/busybox
     # applet list from the host busybox; the guest gets the arm64 one.
@@ -62,6 +63,7 @@ docker run --rm -v "$root:/work" \
     cp /tmp/pid-lifetimes /tmp/root/pid-lifetimes
     cp /tmp/pid-policy /tmp/root/pid-policy
     cp /tmp/preexisting-ipc /tmp/root/preexisting-ipc
+    cp /tmp/procns /tmp/root/procns
     if [ "$DS_TEST_618_INTERFACES" = 1 ]; then
         $CC -static -O2 -Wall -Wextra -Werror /work/tests/vm/namespaces-6.18.c -o /tmp/root/namespaces-6.18
     fi
