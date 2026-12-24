@@ -769,7 +769,18 @@ Root:       KernelSU（LKM 模式）
 
 ---
 
-## 13. 参考
+## 13. 高通设备
+
+本节来自对 anland / Droidspaces / Desktop-builder 源码的阅读，**桌面尚未在高通真机上完整验证**。
+
+- **不需要 `vkms`。** Adreno kgsl 驱动自带 `/dev/dri/renderD128`。`vkms` 默认不加载；加载后会多出一个 `renderD129`，合成器可能开错设备。
+- **现有镜像无需修改**，前提是构建时 `enable_mesa: true`，它会向 `/etc/environment` 写入 `MESA_LOADER_DRIVER_OVERRIDE=kgsl`、`GALLIUM_DRIVER=kgsl`、`FD_FORCE_KGSL=1`。Mali 上没有 kgsl 节点，不要使用这三项。
+- **8 Gen 2 在 Wayland 下花屏：** 构建时开启 `enable_8gen2_wayland`（默认关闭），它会设置 `FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1`。
+- **验证方法：** `hyprctl monitors` 应显示 `ANLAND-1`，`GL_RENDERER` 应为 Turnip/Adreno 而不是 llvmpipe。
+
+---
+
+## 14. 参考
 
 - [anland](https://github.com/SuperTurtleDev/anland) — 显示协议（**5.x 和 6.x 都在这个仓库**）
 - [anland-shell](https://github.com/SuperTurtleDev/anland-shell) — 6.x 的容器/应用管理

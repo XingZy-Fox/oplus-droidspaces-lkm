@@ -19,6 +19,8 @@
 |----------|----------------|
 | [Releases](../../releases/latest) | pre-release downloads: the all-KMI package + source snapshot |
 | [KMI coverage](docs/KMI-COVERAGE.md) | the exact per-KMI build matrix and the per-KMI build traps |
+| [Usage](docs/USAGE.md) | display route, Linux desktop, cgroup limits |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | module loading, display, Docker and other common failures |
 | [Desktop & Anland guide](docs/ANLAND-DEPLOY.md) | Wayland desktop deployment, failure table, container tmpfs limits |
 | [Technical notes](docs/TECHNICAL-NOTES.md) | namespace internals, cgroup emulation, full security notes |
 | [Development](docs/DEVELOPMENT.md) | CI workflows, module/source layout, tests |
@@ -72,7 +74,7 @@ decision is made from what the device reports, not from a list of vendor names.
 > <https://github.com/misaka5202/Droidspaces-anland6-rootfs#support-matrix>.
 
 Which of `vkms` / `mali_nsfix` loads is decided by `module/route` (see
-[section 5](#5-display-route)). Under `auto`, `vkms` is not loaded by default:
+[Usage, section 1](docs/USAGE.md#1-display-route)). Under `auto`, `vkms` is not loaded by default:
 it provides `/dev/dri/renderD128` backed by no GPU, so Mesa can only fall back
 to llvmpipe (CPU rendering). It exists for **desktop images that ship their own
 standard Wayland compositor** (the Anland 5.x route: KDE Plasma / KDE Plasma
@@ -83,7 +85,7 @@ to start without `vkms` (e.g. `kwin_backend_anland: no usable DRM render device;
 cannot bring up OpenGL compositing`).
 
 **The Anland 6.x `waylandbridge` session is exempt**: measured on this device
-(OPPO PHZ110 / MT6989 / 6.1.157), with `vkms` removed the GL client still
+(kernel 6.1.157), with `vkms` removed the GL client still
 rendered and the frame still reached the screen; the compositor mapped
 `libGLES_mali.so`, opened `/dev/mali0`, and the `/dev/dri/renderD128` fd count
 was zero. That path only needs `mali_nsfix`. Rule of thumb: **6.x uses
@@ -106,7 +108,7 @@ GPU context gets `eglInitialize()` returning `0x3001`, and `dmesg` shows
 calls `find_get_pid(current->tgid)`, where `tgid` is an initial-namespace value
 while `find_get_pid()` resolves through the caller's active namespace; for a
 container process the two disagree and the lookup fails. It is what makes the
-Mali RootFS image usable at all. Measured overhead on PHZ110 / MT6989 / 6.1.157
+Mali RootFS image usable at all. Measured overhead on kernel 6.1.157
 is **0.000008% - 0.000025% CPU**; the counters `nshf_seen` / `nshf_hits` can be
 read without unloading from `/sys/module/mali_nsfix/parameters/`. On an
 unverified device, load it unarmed first (`mali_nsfix_dryrun`,
@@ -176,19 +178,19 @@ line — PID/IPC namespaces, devtmpfs, macvlan, IPv6 NAT. After these modules lo
 the same run ends with **`[✓] All required features found!`** — measured on a
 6.1.157 vendor kernel, not a projection. The three lines a module was *supposed*
 to be unable to provide (`CPU limit`, `Process limit`,
-`Sandboxing (user namespaces)`) also pass; see [section 8](#8-full-coverage).
+`Sandboxing (user namespaces)`) also pass; see [section 5](#5-full-coverage).
 
 > [!WARNING]
 > **A full green board means the kernel facilities are present, not that every
 > feature is usable end to end.** GPU rendering depends on the driver stack (Mali
 > needs `mali_nsfix`; a `vkms` render node is backed by no GPU, so Mesa falls
 > back to llvmpipe), `--cpus` / `--pids-limit` only take effect together with
-> `--memory` ([section 7](#7-cgroup-limits)), and `Sandboxing (user namespaces)`
+> `--memory` ([Usage, section 3](docs/USAGE.md#3-cgroup-limits)), and `Sandboxing (user namespaces)`
 > is a vendored `user_namespace`, not the kernel's own: verified paths work, but
 > edges a real `CONFIG_USER_NS=y` kernel handles may behave differently
 > ([technical notes](docs/TECHNICAL-NOTES.md)). Treat `droidspaces check` as a
 > precondition probe, then verify the path you care about
-> ([section 10](#10-troubleshooting)).
+> ([Troubleshooting](docs/TROUBLESHOOTING.md)).
 
 ---
 
@@ -204,7 +206,7 @@ The module picks the `.ko` matching `/proc/sys/kernel/osrelease` at boot.
 On MediaTek devices, install/update also asks for a **display route** with a
 volume-key prompt when no previous config exists (VolUp = Anland 6.x,
 VolDown = standard desktop 5.x; if no key is read it uses `auto`). Upgrades
-keep the previous choice; to change it later see [section 5](#5-display-route).
+keep the previous choice; to change it later see [Usage, section 1](docs/USAGE.md#1-display-route).
 
 The zip carries an `updateJson`, so the manager offers later releases directly.
 If `raw.githubusercontent.com` is unreachable on your network, point
@@ -274,110 +276,7 @@ matrix and the per-KMI build traps.
 
 ---
 
-## 5. Display route
-
-`module/route` picks the rendering path on Mali, three values:
-
-| route | Meaning | Mali behaviour |
-|---|---|---|
-| `auto` (default) | Current behaviour | Loads `mali_nsfix`; loads `vkms` only when `enable_vkms` exists |
-| `anland6` | Anland 6.x / waylandbridge | Loads `mali_nsfix`; **never loads vkms** |
-| `desktop5` | Self-composited desktops (Anland 5.x route) | **Loads vkms**; does not load `mali_nsfix` |
-
-On non-MTK devices the installer always sets `auto` (the route only matters on
-Mali). Change it with `action.sh route auto|anland6|desktop5`, or write the value
-to `/data/adb/modules/droidspaces_lkm/route`; it takes effect after reboot.
-`action.sh doctor` prints the current route, loaded modules, `/dev/mali0`,
-`mali_kbase`, `nshf_*`, the render node and recent logs.
-
----
-
-## 6. Running a Linux desktop (Anland 6.x)
-
-This project only makes containers *work*. To see Linux windows on the phone you
-need **Anland 6.x**. On Mali that chain goes through libhybris + `/dev/mali0`,
-and the host-side `mali_nsfix` is its prerequisite; **`vkms` is not needed**
-(it is for the 5.x / self-composited desktop images, see
-[section 5](#5-display-route)).
-
-```
-droidspaces-lkm (this project)
-  └─ mali_nsfix.ko → GPU contexts in-container via /dev/mali0
-Droidspaces-anland6-rootfs (image)
-  └─ anlandx session in the container (wayland link + rootless Xwayland + mini-wm)
-Anland 6.x host trio
-  ├─ anland-awl module (waylandbridge daemon)
-  ├─ com.anlandnext (display side, one Activity per window)
-  └─ com.anland.shell (launcher)
-```
-
-> [!IMPORTANT]
-> **Use the fork, not upstream 6.2.** Upstream has input defects (soft-keyboard
-> text never reaches apps, windows never appear, X11 apps cannot read the
-> clipboard, reinstall breaks the socket path). Current releases:
-> [`misaka5202/anland`](https://github.com/misaka5202/anland/releases/latest) and
-> [`misaka5202/anland-shell`](https://github.com/misaka5202/anland-shell/releases/latest).
-
-The setup and verify scripts in
-[Droidspaces-anland6-rootfs](https://github.com/misaka5202/Droidspaces-anland6-rootfs)
-wire the host side (module, APKs, bind mount, daemon config) and then check the
-host, container and app layers in turn. On Mali, also confirm `mali_nsfix` is
-loaded and armed — without it `eglInitialize()` inside the container returns
-`0x3001`; use `action.sh doctor` or dry-run mode.
-
-Full host-side steps, failure table and troubleshooting:
-[Desktop and Anland](https://github.com/misaka5202/Droidspaces-anland6-rootfs/blob/main/docs/en/desktop-and-anland.md).
-
-> [!CAUTION]
-> **Do not install the Anland 5.x set** (`virtual-drm-daemon.zip` /
-> `app-debug.apk` / the `/run/display.sock` bind mount). 5.x exchanges frames
-> over a private display protocol with its own compositors; on Mali that route
-> needs `vkms` for a render node. 6.x makes Wayland itself the protocol. Both
-> routes at once break each other.
-
----
-
-## 7. cgroup limits
-
-`--cpus` and `--pids-limit` cannot be fixed by toggling a config: with
-`CONFIG_CFS_BANDWIDTH=n` and `CONFIG_CGROUP_PIDS=n` the code paths are deleted at
-compile time. The `cpu` and `pids` components ship inside `droidspaces_core.ko`
-and emulate the semantics instead. To test them in isolation, load the module
-with the other components blacklisted:
-
-```sh
-insmod droidspaces_core-<kmi>.ko devtmpfs_probe=2 component_blacklist=devtmpfs,ip6nat,uart_guard
-```
-
-Then start the container with the limits you want:
-
-```sh
-droidspaces --name=box --rootfs=<rootfs> \
-    --memory=512M --cpus=0.5 --pids-limit=64 start
-```
-
-`--memory` is required for the other two to land: the emulated `pids.max` and
-`cpu.max` hang off the memory controller, and Droidspaces only enables memory
-when a memory limit is configured. Verify inside the container cgroup:
-
-```sh
-CG=/sys/fs/cgroup/droidspaces/<name>
-cat $CG/pids.max          # 64
-cat $CG/cpu.max           # 50000
-cat $CG/pids.stats        # refused=N, layout=1
-```
-
-**Controlling the hooks.** The `pids` / `cpu` components hook
-`cgroup_can_fork` / `cgroup_post_fork` / `cgroup_exit` on the inline route first
-and fall back to kprobe when inline cannot be installed (`route=0`, the
-default). `route=1` forces inline and `route=2` forces kprobe, so a device can be
-compared and rolled back without recompiling.
-
-Details, guarantees and limitations: [src/cgroup_limits/README.md](src/cgroup_limits/README.md).
-
----
-
-## 8. Full coverage
+## 5. Full coverage
 
 Every check Droidspaces performs now passes, including the three that look
 impossible from a module:
@@ -394,7 +293,7 @@ The mechanisms behind them, the three fixes the user namespace needs, and the
 
 ---
 
-## 9. Security notes
+## 6. Security notes
 
 These modules add kernel capability, so the ways they can go wrong are worth
 stating:
@@ -419,129 +318,16 @@ The full list (cgroup references, the BUG in older pids builds, ...) is in
 
 ---
 
-## 10. Troubleshooting
+## 7. Important notes
 
-### 10.1 `insmod: unknown symbol in module, or unknown parameter`
-
-This message is the kernel's catch-all for unrelated problems. The module log
-separates them.
-
-**1. Wrong KMI.** `service.sh` checks `vermagic` before every insmod and refuses
-with a message naming both versions:
-
-```
-[FAIL] droidspaces_core: droidspaces_core-android14-6.1.ko vermagic (6.1.166-dirty) does not match kernel 5.10.269-..., skipped
-```
-
-Reinstall the build for your kernel (see [section 4](#4-supported-kernels)) and
-make sure the manager is not holding an old copy.
-
-**2. A symbol the kernel does not export.** A vendor kernel of the same version
-can trim exports the generic one has. The log quotes the kernel's own line:
-
-```
-[FAIL] droidspaces_core: insmod: failed to load ...: unknown symbol in module
-             [  12.345] droidspaces_core: Unknown symbol some_helper (err -2)
-```
-
-Report that symbol name in an issue.
-
-**3. `unknown parameter`** means a `param=value` was passed that the module does
-not declare. `service.sh` filters parameters against the `.ko` and logs what it
-dropped:
-
-```
-[WARN] droidspaces_core does not support parameter foo, ignored
-```
-
-### 10.2 Nothing loads at all
-
-Run the Action button in the module page: it prints the kernel, the resolved
-KMI, the module list and a capability check. Also check the boot guard: if three
-consecutive boots never reach `boot-completed.sh`, the module disables itself
-and writes the reason to `/data/adb/droidspaces_lkm.log` and
-`/data/adb/droidspaces_lkm.d/`.
-
-### 10.3 Display route problems
-
-**A. Self-composited desktop shows `no usable DRM render device` (or a black
-screen).** The compositor opens `/dev/dri/renderD128`, which Mali does not
-provide. Set the route to `desktop5` and reboot.
-
-**B. Anland 6.x session fails with `Failed to get pid pointer` /
-`eglInitialize()` returning `0x3001`.** Set the route to `anland6` so
-`mali_nsfix` is armed, then reboot; confirm with `action.sh doctor`.
-
-> [!CAUTION]
-> The two routes are mutually exclusive on purpose; do not install the 5.x host
-> set and the 6.x host set at the same time.
-
-### 10.4 `BUG: scheduling while atomic` in `droidspaces_core`
-
-Fixed in v0.1.27 (see [section 9](#9-security-notes)). Older builds could panic
-when systemd wrote `cgroup.subtree_control` during container startup; upgrade to
-v0.1.27+. Builds from before the merge logged the module name as `droid_lkm_cg`.
-
-### 10.5 Docker fails to start: `failed to create NAT chain DOCKER`
-
-```
-failed to start daemon: Error initializing network controller: ...
-failed to create NAT chain DOCKER: iptables failed: ... (nf_tables):
-Could not fetch rule set generation id: Invalid argument
-```
-
-**Cause: two compile-time kernel options, neither of which a module can
-supply.** Every GKI kernel ships `CONFIG_IP_NF_IPTABLES=y`,
-`CONFIG_NETFILTER_XTABLES_COMPAT=y` and `CONFIG_IP_NF_NAT=y`, but **no
-`CONFIG_NF_TABLES`** (and no `CONFIG_BRIDGE_NETFILTER`), so `iptables-nft` and
-Docker's default bridge NAT have no netfilter ABI to use. The Action button
-reports both from `/proc/config.gz`.
-
-**Fix A — host networking (the only route that works on GKI):**
-
-```sh
-# on the host
-sudo dockerd --config-file="$PREFIX/etc/docker/daemon.json" --bridge=none --experimental
-# in the container
-sudo docker run --network=host --rm -it docker.io/library/alpine:latest /bin/sh
-```
-
-**Fix B — legacy iptables (the daemon starts, the bridge keeps no NAT):**
-
-```sh
-update-alternatives --set iptables  /usr/sbin/iptables-legacy
-update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
-```
-
-Or start the daemon with `--iptables=false`.
-
-> [!NOTE]
-> A green `droidspaces check` does not mean Docker works: the check proves the
-> kernel facilities are present, not that every consumer of them works.
-
-### 10.6 `/proc/<pid>/ns` lacks `pid`/`user`/`ipc` in listings and `NSpid` is absent
-
-On kernels built with `CONFIG_PID_NS=n` (or `CONFIG_USER_NS=n` /
-`CONFIG_IPC_NS=n`), procfs compiles those entries out of its `ns_entries[]`
-table, and `fs/proc/array.c` guards the `NSpid:`/`NStgid:` lines with
-`#ifdef CONFIG_PID_NS`. `droidspaces_core` publishes real namespace objects and
-makes the missing symlinks resolvable by name (`stat /proc/<pid>/ns/pid` works,
-and sandboxes start), but it cannot add them to directory listings or restore
-`NSpid` without patching the kernel image. Container tooling must look the
-paths up instead of relying on readdir or `NSpid`.
-
----
-
-## 11. Important notes
-
-### 11.1 A mismatched vermagic can still load
+### 7.1 A mismatched vermagic can still load
 
 The kernel validates the layout of `struct module` (the size of
 `.gnu.linkonce.this_module`), not only the vermagic string. Every module here is
 built to the same 1088-byte `this_module` as the vendor modules, which is why a
 ko built by the DDK loads on a device whose kernel release differs.
 
-### 11.2 Never autoload `droidspaces_core` with default parameters
+### 7.2 Never autoload `droidspaces_core` with default parameters
 
 > [!CAUTION]
 > `devtmpfs_probe=0` during early boot can hang the device: the devtmpfs
@@ -551,7 +337,7 @@ ko built by the DDK loads on a device whose kernel release differs.
 
 ---
 
-## 12. Build & development
+## 8. Build & development
 
 CI only builds and tests; publishing happens in a separate tag-triggered
 release workflow, so a green check can never ship a broken artifact. The
@@ -565,7 +351,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-## 13. Sources and licensing
+## 9. Sources and licensing
 
 This project does not reimplement kernel functionality; everything is ported or
 adapted:
@@ -589,7 +375,7 @@ adapted:
 
 ---
 
-## 14. References
+## 10. References
 
 - [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS)
 - [lkm4ctr](https://github.com/cyanmint/lkm4ctr)

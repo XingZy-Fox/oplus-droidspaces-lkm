@@ -274,7 +274,7 @@ ever carried it — this release ships it for the first time.)
 **`droid_lkm_pids` no longer sleeps inside a kprobe handler (fixes the
 `scheduling while atomic` reboot).** `ctl_subtree_pre()` is a pre-handler but used
 `kernfs_find_and_get()` to check whether memory was already enabled; that call takes
-`down_read(&kernfs_rwsem)` and can schedule under contention. Measured on PHZ110 /
+`down_read(&kernfs_rwsem)` and can schedule under contention. Measured on 
 Anland 5.x / 6.1.157: systemd writes `cgroup.subtree_control`, the kernel prints
 `BUG: scheduling while atomic ... ctl_subtree_pre [droid_lkm_pids]`, the preempt
 counter is corrupted, and the watchdog reboots. It now uses an atomic observation
@@ -317,8 +317,8 @@ readable `nshf_status` line.
 
 - Full 7-KMI build + package green; small test (one desktop × two architectures ×
   two languages) green.
-- pids fix and route/WebUI checked on OPPO PHZ110 (MediaTek) and 2410CRP4CG
-  (Qualcomm).
+- pids fix and route/WebUI checked on MediaTek and Qualcomm
+  devices.
 
 ## 0.1.26 - 2026-11-18
 
@@ -408,7 +408,7 @@ now armed only after a self-check passes (two of the module's own addresses must
 classify as inside `THIS_MODULE`, and `core_layout.size` must be plausible).
 
 Counters are exported as `nshf_seen` / `nshf_hits` and readable without
-unloading. Measured on PHZ110 / MT6989 / 6.1.157: 5 interceptions per 60 s
+unloading. Measured on kernel 6.1.157: 5 interceptions per 60 s
 system-wide, 44 of 1800 cumulative being Mali callers; at 1-3 us per trap that is
 **0.000008% - 0.000025% CPU**.
 
@@ -429,7 +429,7 @@ value, so it was removed rather than shipped as dead code.
 
 ### Verified
 
-Full KMI matrix builds green. On device (PHZ110 / 6.1.157) all three hooks are
+Full KMI matrix builds green. On device (kernel 6.1.157) all three hooks are
 confirmed on the inline route, and pids accounting matches the kprobe build.
 
 ## 0.1.24 - 2026-11-17
@@ -537,7 +537,7 @@ template or an accidental external value.
 
 Full KMI matrix (all seven) builds green, including the aggregate module and the
 lite variant, confirming the new accessor links in both. Device smoke test on
-PHZ110 (MT6989, `6.1.157`): PID/IPC/UTS/user/net/cgroup namespaces, in-container
+Test device (kernel `6.1.157`): PID/IPC/UTS/user/net/cgroup namespaces, in-container
 `/proc` mount (214 nodes), devtmpfs, `/dev/dri/renderD128`, veth creation, binder
 nodes, emulated `pids.max`/`cpu.max`, and the export-symbol check (0 missing of
 781 rows) all pass, with no kernel anomalies in `dmesg`.
@@ -670,15 +670,15 @@ fall into this category.
 - All seven KMIs build; `BAD_SYMS` reports zero for each.
 - Meizu 21 Pro (6.1.25): 10 modules, 0 missing. Source: `boot.img` supplied by
   the reporter.
-- PHZ110 (MediaTek mt6989 / 6.1.157): 10 modules, 0 missing. Source:
+- Test device (kernel 6.1.157): 10 modules, 0 missing. Source:
   `__ksymtab_` entries from `/proc/kallsyms` (22081 total).
-- PHZ110 live load: `macvlan` `insmod` succeeded (`rc=0`);
+- Live load on the test device: `macvlan` `insmod` succeeded (`rc=0`);
   `ip link add ... type macvlan` succeeded; 8/8 capability checks passed;
   `Unknown symbol` count 0.
 
 ### Known issues
 
-- issue #1 (Redmi Note 12 Turbo / 5.10.269): reported infinite reboot not
+- issue #1 (kernel 5.10.269): reported infinite reboot not
   reproduced. `/sys/fs/pstore` was empty on that device, indicating a hang
   rather than a panic. Awaiting further reports.
 - issue #3 / #4 (6.12.23-android16-5): reported symbols fixed, but no matching

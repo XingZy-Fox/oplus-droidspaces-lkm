@@ -2,7 +2,7 @@
 
 [English](TECHNICAL-NOTES.md) | **简体中文**
 
-> README [第 8 节](../README.zh-CN.md#8-全覆盖)与[第 9 节](../README.zh-CN.md#9-安全说明)
+> README [第 5 节](../README.zh-CN.md#5-全覆盖)与[第 6 节](../README.zh-CN.md#6-安全说明)
 > 的背景细节：为什么在 `CONFIG_USER_NS=n` 的厂商内核上命名空间与 cgroup 检查
 > 都能通过，以及钩子可能以什么方式出错。
 

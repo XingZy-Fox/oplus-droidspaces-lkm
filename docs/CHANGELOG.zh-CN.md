@@ -231,7 +231,7 @@ long`，导致 tmpfs ACL/xattr 与 netfilter 两块判定拿到空输入、报�
 **`droid_lkm_pids` 不再在 kprobe 原子上下文里睡眠（修 `scheduling while atomic`
 重启）。** `ctl_subtree_pre()` 是 pre-handler，却用 `kernfs_find_and_get()` 判断
 memory 是否已启用；该调用会 `down_read(&kernfs_rwsem)`，一旦有竞争就 `schedule`。
-实测（PHZ110 / Anland 5.x / 6.1.157）在 systemd 写 `cgroup.subtree_control` 时打出
+实测（Anland 5.x / 6.1.157）在 systemd 写 `cgroup.subtree_control` 时打出
 `BUG: scheduling while atomic ... ctl_subtree_pre [droid_lkm_pids]`，随后 preempt
 计数被破坏，连锁看门狗重启。改为**原子观测表**：见过 `+memory` 的 cgroup 记进
 `ctl_mem_seen[]`（`spin_lock_irqsave`），`-memory` 与 `cgroup_rmdir` 清条目；盲区只有
@@ -267,7 +267,7 @@ node、`nshf_*`）与机器可读 `nshf_status`。
 ### 验证
 
 - 7 个 KMI 全量构建 + 打包通过；小测（单桌面 × 双架构 × 双语言）通过。
-- pids 修复与 route/WebUI 在 OPPO PHZ110（MTK）与 2410CRP4CG（Qualcomm）上核对。
+- pids 修复与 route/WebUI 在 MTK 与 Qualcomm 设备上核对。
 
 ## v0.1.26
 
@@ -344,7 +344,7 @@ DDK 头文件编译、设备内核是厂商编的 —— 任何改动该结构�
 `THIS_MODULE` 内，且 `core_layout.size` 合理），不通过就拒绝加载。
 
 计数导出为 `nshf_seen` / `nshf_hits`，可直接读，不用卸载模块。真机实测
-（PHZ110 / MT6989 / 6.1.157）：60 秒全系统拦截 5 次，累计 1800 次中 44 次是
+（kernel 6.1.157）：60 秒全系统拦截 5 次，累计 1800 次中 44 次是
 Mali 调用者；按每次陷入 1-3 µs 折合 **0.000008% - 0.000025% CPU**。
 
 **`vkms` 改为默认不加载**，需要时在模块目录放 `enable_vkms`。实测卸掉
@@ -361,7 +361,7 @@ Mali 调用者；按每次陷入 1-3 µs 折合 **0.000008% - 0.000025% CPU**。
 
 ### 验证
 
-全 KMI 矩阵编译通过。真机（PHZ110 / 6.1.157）确认三个 hook 实际走 inline
+全 KMI 矩阵编译通过。真机（kernel 6.1.157）确认三个 hook 实际走 inline
 路由，pids 记账与 kprobe 版行为一致。
 
 ## v0.1.24
@@ -455,7 +455,7 @@ overlay_override: off (running kernel's overlayfs in use)
 ### 验证
 
 全 KMI 矩阵（7 个）全部编译通过，含聚合模块与精简变体，证明新访问器在两种构建下
-都能链接。真机冒烟（PHZ110 / MT6989 / `6.1.157`）：PID/IPC/UTS/user/net/cgroup
+都能链接。真机冒烟（kernel `6.1.157`）：PID/IPC/UTS/user/net/cgroup
 命名空间、容器内挂 `/proc`（214 节点）、devtmpfs、`/dev/dri/renderD128`、veth 创建、
 binder 节点、仿真 `pids.max`/`cpu.max`、导出符号检查（781 行中缺失 0）全部通过，
 `dmesg` 无内核异常。
@@ -575,14 +575,14 @@ compat 头之前解析），须使用同名转发函数。`generic_read_dir`、`
 
 - 七个 KMI 构建通过；`BAD_SYMS` 检查结果全部为 0。
 - Meizu 21 Pro（6.1.25）：10 个模块，缺失 0。数据源为报告者提供的 `boot.img`。
-- PHZ110（MediaTek mt6989 / 6.1.157）：10 个模块，缺失 0。数据源为
+- 测试设备（内核 6.1.157）：10 个模块，缺失 0。数据源为
   `/proc/kallsyms` 的 `__ksymtab_` 条目（22081 项）。
-- PHZ110 实机加载：`macvlan` 模块 `insmod` 成功（`rc=0`），
+- 测试设备实机加载：`macvlan` 模块 `insmod` 成功（`rc=0`），
   `ip link add ... type macvlan` 成功；容器能力检查 8/8 通过，`Unknown symbol` 计数 0。
 
 ### 已知问题
 
-- issue #1（Redmi Note 12 Turbo / 5.10.269）报告的无限重启未复现确认。
+- issue #1（内核 5.10.269）报告的无限重启未复现确认。
   该设备 `/sys/fs/pstore` 为空，表明为挂起而非 panic；需报告者后续反馈。
 - issue #3 / #4（6.12.23-android16-5）报告的符号已修复，但缺少对应设备内核，
   未做同类验证。
@@ -664,7 +664,7 @@ KMI 标签、内核版本串、路径。只翻译标记后面的人读描述 —
 | `vkms.ko` | 还没有 `/dev/dri/renderD128` | 高通多数由 kgsl 原生提供 render node |
 | `mali_nsfix.ko` | 存在 `/dev/mali0` 或已加载 `mali_kbase` | 没有 Mali GPU，而它在 `find_get_pid` 这个热点上挂 kprobe |
 
-`mali_nsfix` 不是 MTK 专用：它补的是 `mali_kbase` 的假设，三星等 Mali 机型同样
+`mali_nsfix` 不是 MTK 专用：它补的是 `mali_kbase` 的假设，其他 Mali 设备同样
 适用。`vkms` 也不是：它解决的是"缺 render node"，缺少 render node 的高通机型
 仍然需要。
 

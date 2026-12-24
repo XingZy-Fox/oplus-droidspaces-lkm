@@ -813,7 +813,18 @@ this guide has not been exercised on real hardware for those.
 
 ---
 
-## 13. References
+## 13. Qualcomm devices
+
+This section comes from reading the anland / Droidspaces / Desktop-builder sources. **The desktop has not been verified end to end on Qualcomm hardware.**
+
+- **No `vkms` needed.** The Adreno kgsl driver already provides `/dev/dri/renderD128`. `vkms` is not loaded by default; loading it adds a `renderD129` that the compositor may open by mistake.
+- **Existing images need no changes** if built with `enable_mesa: true`, which writes these to `/etc/environment`: `MESA_LOADER_DRIVER_OVERRIDE=kgsl`, `GALLIUM_DRIVER=kgsl`, `FD_FORCE_KGSL=1`. Do not use them on Mali, which has no kgsl node.
+- **Screen corruption on 8 Gen 2 under Wayland:** build with `enable_8gen2_wayland` (off by default), which sets `FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1`.
+- **To verify:** `hyprctl monitors` should list `ANLAND-1`, and `GL_RENDERER` should be Turnip/Adreno, not llvmpipe.
+
+---
+
+## 14. References
 
 - [anland](https://github.com/SuperTurtleDev/anland) — display protocol (both 5.x and 6.x live here)
 - [anland-shell](https://github.com/SuperTurtleDev/anland-shell) — 6.x container/app management

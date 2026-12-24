@@ -2,8 +2,8 @@
 
 **English** | [简体中文](TECHNICAL-NOTES.zh-CN.md)
 
-> Background for [section 8](../README.md#8-full-coverage) and
-> [section 9](../README.md#9-security-notes) of the README: why the namespace
+> Background for [section 5](../README.md#5-full-coverage) and
+> [section 6](../README.md#6-security-notes) of the README: why the namespace
 > and cgroup checks pass on `CONFIG_USER_NS=n` vendor kernels, and how the
 > hooks can fail.
 
