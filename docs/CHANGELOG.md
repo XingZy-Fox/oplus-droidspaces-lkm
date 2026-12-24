@@ -6,6 +6,26 @@ This is the English changelog. The Chinese changelog is
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md). Version numbering rationale is
 documented there as well.
 
+## 0.2.1 - 2026-12-24
+
+### Fixed
+
+- idmapped mounts: the mount shim resolves `fget_raw` at runtime instead of
+  linking against it; the module now loads on kernels that do not export the
+  symbol, and mount_setattr returns `-EOPNOTSUPP` until the hook is active.
+- cgroup limits: `cpu.max` and `pids.max` reads show the effective values
+  (`max` when unlimited); task walks count only complete walks - a missing
+  iterator symbol is reported as `-ENOSYS`, a truncated walk never lowers the
+  CPU billing, and an incomplete walk leaves the pids counter unknown instead
+  of enforcing a wrong limit.
+- shadow kretprobe `maxactive` raised to 512 so a missed return path no
+  longer leaks module references.
+
+### Changed
+
+- VM test waits for the asynchronous `SEM_UNDO` before checking the semaphore
+  value after process exit.
+
 ## 0.2.0 - 2026-12-24
 
 ### Added
