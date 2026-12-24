@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-i18n.py - Python 辅助脚本的文案目录
+i18n.py - message catalogue of the Python helper scripts
 
-与 i18n.sh 分开：shell 脚本 source 不了 Python 模块，Python 也 source 不了
-shell 目录，但两者判定语言的规则必须一致，否则同一台机器上两套脚本会显示
-不同语言。
+Separate from i18n.sh: shell scripts cannot source a Python module and Python cannot source
+a shell catalogue, but both must pick the language by the same rules, or two sets of scripts on one machine
+would show different languages.
 
-判定顺序（与 i18n.sh 相同）：
-  LKM4CTR_LANG（显式指定，优先） -> LC_ALL -> LANG -> 英文
+Order of precedence (same as i18n.sh):
+  LKM4CTR_LANG (explicit, preferred) -> LC_ALL -> LANG -> English
 
-约束与模块侧相同：标记与数据不翻译（[OK] / [FAIL] / 路径 / 符号名），
-只翻译描述。
+Same constraint as the module side: markers and data are not translated ([OK] / [FAIL] / paths / symbol names),
+only descriptions are.
 """
 import os
 
@@ -76,7 +76,7 @@ _MSG = {
 
 
 def t(key: str, **kw) -> str:
-    """取当前语言的文案。缺键回退英文，再缺就返回键名本身。"""
+    """Return the message in the current language. Missing keys fall back to English, then to the key itself."""
     entry = _MSG.get(key)
     if not entry:
         return key

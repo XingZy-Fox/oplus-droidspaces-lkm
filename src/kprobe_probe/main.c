@@ -153,7 +153,7 @@ static void poc_run(void)
 
 static int __init probe_coverage_init(void)
 {
-	/* 静态缓冲：5.10 的 DDK 头里看不到 kfree，这里也不需要堆分配。
+	/* Static buffer: kfree is not visible in the 5.10 DDK headers, and no heap allocation is needed here.
 	 * A static buffer: the 5.10 DDK headers do not expose kfree and
 	 * nothing here needs the heap. */
 	static char buf[4096];

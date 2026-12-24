@@ -101,24 +101,24 @@ struct ipc_proc_iface {
  * referencing only in-module symbols) for source-diff fidelity. */
 
 /*
- * [KEY-INDEX] 不用内核的 rhashtable 做 key 索引。
+ * [KEY-INDEX] do not index keys with the kernel rhashtable.
  *
- * 原因：struct ipc_namespace 是我们自己 kzalloc 的，大小按**编译期**
- * sizeof() 算；而 rhashtable_init() / rhashtable_insert_slow() 是内核里的
- * 函数，它们按**内核的** struct rhashtable 布局去初始化嵌在 ids[] 里的
- * key_ht。目标内核的 struct rhashtable 一旦比构建时大，这次初始化就写穿
- * 了我们自己的结构体 —— 堆破坏，表现为随机 panic 或者直接卡死，而且现场
- * 离肇事点很远，极难定位。
+ * Reason: we kzalloc struct ipc_namespace ourselves using the **compile-time**
+ * sizeof(), while rhashtable_init() / rhashtable_insert_slow() are kernel functions
+ * that initialise the key_ht embedded in ids[] using the **kernel's** struct rhashtable
+ * layout. If the target's struct rhashtable is larger than at build time, initialisation writes past
+ * our own struct: heap corruption, seen as random panics or hangs far
+ * from the cause and very hard to locate.
  *
- * Dere3046/_patchHarmony 在 6.1.145 MT6989 上撞的就是这个：module 里
- * ipc_namespace 比设备小 0x18 字节（sizeof(ipc_ids) 272 vs 280）×3，
- * 他们的修法是让模块不再引用任何 rhashtable 符号（nm -u 归零）。
+ * Dere3046/_patchHarmony hit exactly this on 6.1.145 MT6989: ipc_namespace in the module
+ * was 0x18 bytes smaller than on the device (sizeof(ipc_ids) 272 vs 280) x3;
+ * their fix was to reference no rhashtable symbol at all (nm -u zero).
  *
- * 我们的 IPC 对象全部由本模块自己分配、自己使用，内核从不接触，所以用一条
- * 私有单链表代替哈希就够了：key 查找退化成线性扫描，容器里 SysV IPC 对象
- * 数量很小，完全够用，换来的是对内核布局完全不敏感。
+ * All our IPC objects are allocated and used by this module only, the kernel never touches them, so a
+ * private singly linked list replaces the hash: key lookup becomes a linear scan, and containers have
+ * few SysV IPC objects, so that is plenty, in exchange for total independence from kernel layout.
  *
- * key_ht 那段内存至少有一个指针大小，拿它的头 8 字节当链表头用。
+ * The key_ht memory is at least pointer sized; its first 8 bytes are the list head.
  */
 static inline struct rhash_head **ipc_keylist_head(struct ipc_ids *ids)
 {
@@ -161,7 +161,7 @@ static void ipc_keylist_unlink(struct ipc_ids *ids, struct kern_ipc_perm *ipcp)
 	}
 }
 
-/* 给 msg/sem/shm 的销毁路径用 */
+/* used by the msg/sem/shm destroy paths */
 void ipc_keylist_clear(struct ipc_ids *ids)
 {
 	*ipc_keylist_head(ids) = NULL;

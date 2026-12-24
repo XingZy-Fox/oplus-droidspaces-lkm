@@ -5,7 +5,7 @@
 在 `CONFIG_CFS_BANDWIDTH=n`、`CONFIG_CGROUP_PIDS=n` 的原厂内核上，让
 Droidspaces 的 `--cpus` 与 `--pids-limit` 实际生效。
 
-真机验证：OPPO Find X7（MT6989，`6.1.157-android14-11`，KMI `android14-6.1`）。
+真机验证：内核 `6.1.157-android14-11`，KMI `android14-6.1`。
 
 ```
 droidspaces_core.ko  pids 组件：移植自 ai-luo2006/droidspaces-6.12-pmb110 的 Plan B
@@ -47,7 +47,7 @@ fork 拒绝不经原函数体、直接给用户态返回 `-EAGAIN`，errno 与�
 - **kprobe 处理器里绝不能睡眠。** 判断"memory 是否已启用"不能用
   `kernfs_find_and_get()`：它经 `down_read(&kernfs_rwsem)`，一旦有竞争就
   `schedule`，而 pre-handler 是关抢占关中断的原子上下文。实测会打出
-  `BUG: scheduling while atomic` 并连锁到看门狗重启（PHZ110 / Anland 5.x）。
+  `BUG: scheduling while atomic` 并连锁到看门狗重启（Anland 5.x）。
   现在改为**只信自己的观测表**：凡见过 `+memory` 的 cgroup 就记下来
   （含用户自己写的 `+memory`，因为它也走这个钩子），后续 `+pids` 先查表。
   表用 `spin_lock_irqsave` 保护；`-memory` 与 `cgroup_rmdir` 都会清条目。

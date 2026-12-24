@@ -1,20 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * compat_61.h - 把 6.12 的 VFS 调用约定映射到 6.1。
+ * compat_61.h - map the 6.12 VFS calling convention onto 6.1.
  *
- * 6.3 引入了 struct mnt_idmap，VFS 的 mnt_idmap 参数从
+ * 6.3 introduced struct mnt_idmap, and the VFS mnt_idmap argument changed from
  *   int vfs_mkdir(struct user_namespace *, struct inode *, ...)
- * 改成
+ * to
  *   int vfs_mkdir(struct mnt_idmap *, struct inode *, ...)
- * 并引入全局的 nop_mnt_idmap 常量。
+ * and a global nop_mnt_idmap constant was added.
  *
- * 本设备是 6.1，只有 struct user_namespace *，没有 nop_mnt_idmap。
- * 因此：
- *   - 把 devtmpfs.c 里的 &nop_mnt_idmap 替换成 &init_user_ns
- *     （6.1 下"不做 id 映射"就是 init_user_ns）
- *   - 结构体成员的类型统一写成 void* 再强转，避免两套签名打架
+ * This device is 6.1: it only has struct user_namespace *, no nop_mnt_idmap.
+ * Therefore:
+ *   - replace &nop_mnt_idmap in devtmpfs.c with &init_user_ns
+ *     (on 6.1, "no id mapping" is init_user_ns)
+ *   - declare the struct members as void * and cast, so the two signatures do not clash
  *
- * 由 -include 强制插在 devtmpfs.c 的所有 include 之前。
+ * Force-included with -include ahead of every include in devtmpfs.c.
  */
 #ifndef DEVTMPFS_COMPAT_61_H
 #define DEVTMPFS_COMPAT_61_H
@@ -24,7 +24,7 @@
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0)
 
-/* 6.1: 没有 mnt_idmap，VFS 用 user_namespace 表示"不做映射" */
+/* 6.1: no mnt_idmap; the VFS uses a user_namespace to mean "no mapping" */
 #define nop_mnt_idmap init_user_ns
 
 #endif /* < 6.3 */

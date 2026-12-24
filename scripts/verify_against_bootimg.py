@@ -1,43 +1,43 @@
 #!/usr/bin/env python3
-"""verify_against_bootimg.py - 用用户的 boot.img 验证模块能不能装上
+"""verify_against_bootimg.py - verify with a user's boot.img whether the modules can load
 
-背景
+Background
 ====
-issue #2 的报告者说 v0.1.22「Looks like not working」，但只给了 action log
-（里面通常看不出缺哪个符号）。他又提供了 boot.img —— 那里面有这台内核的
-完整导出表，直接比对就知道缺什么。
+issue #The issue #2 reporter said v0.1.22 "Looks like not working" but only gave the action log
+(which usually does not show the missing symbol). They also provided boot.img, which contains this kernel's
+full export table; comparing against it shows directly what is missing.
 
-这个脚本把那次手工分析固化下来：
+This script makes that manual analysis repeatable:
 
-    boot.img -> kernel -> __ksymtab_strings -> 导出符号集合
+    boot.img -> kernel -> __ksymtab_strings -> set of exported symbols
                                               |
-    每个 .ko 的 nm -u  ---------------------> 缺哪些符号
+    nm -u of each .ko  ---------------------> which symbols are missing
 
-用法
+Usage
 ====
-    # 只提取导出表
+    # only extract the export table
     python3 scripts/verify_against_bootimg.py --bootimg boot.img --dump exports.txt
 
-    # 验证一批 .ko
+    # verify a batch of .ko files
     python3 scripts/verify_against_bootimg.py --bootimg boot.img --kos out/ko-android14-6.1
 
-    # 已经提取过导出表时跳过 boot.img 解析
+    # skip boot.img parsing when the export table was already extracted
     python3 scripts/verify_against_bootimg.py --exports exports.txt --kos out/ko-xxx
 
-要点
+Key points
 ====
-* 只认 __ksymtab_strings，不是 kallsyms。后者含**全部**符号（包括未导出的），
-  拿它比对会误判「这个符号存在」。
+* Trust only __ksymtab_strings, not kallsyms. The latter holds **all** symbols (including unexported),
+  so comparing against it wrongly reports that a symbol exists.
 
-* kallsyms_names 比 __ksymtab_strings 更密，所以不能简单取「最密集窗口」。
-  按密度从高到低逐个试，只有 sanity check 通过的才算。
+* kallsyms_names is denser than __ksymtab_strings, so "the densest window" cannot simply be taken.
+  Try windows from densest down; only one passing the sanity check counts.
 
-* sanity check：_printk 必须在（注意不是 printk —— 那是宏），
-  kallsyms_lookup_name 必须不在。不通过就拒绝输出，错误的结论比没有结论更糟。
+* sanity check: _printk must be present (not printk, which is a macro) and
+  kallsyms_lookup_name must be absent. Otherwise refuse to output: a wrong conclusion is worse than none.
 
-已知局限
+Known limitations
 ========
-* 只处理未压缩或 gzip 压缩的 Image。xz/zstd 会明确报错而不是猜。
+* Only uncompressed or gzip compressed Images. xz/zstd are reported explicitly instead of guessed.
 """
 
 import argparse
@@ -137,7 +137,7 @@ def find_exports(img):
 
 
 def _kmi_of(name):
-    """从目录名里抠出 androidNN-X.Y。"""
+    """Extract androidNN-X.Y from the directory name."""
     import re as _re
     m = _re.search(r"(android\d+-\d+\.\d+)", name)
     return m.group(1) if m else None
@@ -192,17 +192,17 @@ def main():
 
     kver_hint = args.kmi
 
-    # 模块文件名带 KMI（androidNN-X.Y）；如果和这台内核的 KMI 不一致，
-    # 得到的「缺失」全是假阳性 —— 5.10 的模块本来就不可能匹配 6.1 的内核。
-    # 这里从 bootimg 的 kernel 里推断不出 KMI，所以只在目录名带 KMI 时提示。
+    # The module file name carries the KMI (androidNN-X.Y); if it differs from this kernel's KMI,
+    # every "missing" symbol is a false positive: a 5.10 module can never match a 6.1 kernel.
+    # The KMI cannot be inferred from the bootimg's kernel here, so only warn when the directory name has one.
     total = 0
     skipped = 0
     print()
     for d in args.kos:
         print("  === %s ===" % d.name)
         for ko in sorted(d.glob("*.ko")):
-            # 每个 .ko 的文件名带自己的 KMI。用别的 KMI 的模块去比对这台内核，
-            # 得到的「缺失」全是版本不匹配的假阳性 —— 必须跳过而不是误报。
+            # Each .ko file name carries its own KMI. Comparing a module of another KMI against this kernel
+            # yields "missing" symbols that are all version-mismatch false positives: skip rather than misreport.
             ko_kmi = _kmi_of(ko.name)
             if kver_hint and ko_kmi and ko_kmi != kver_hint:
                 skipped += 1

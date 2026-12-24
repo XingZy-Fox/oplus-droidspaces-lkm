@@ -1,10 +1,9 @@
 Project license summary
 =======================
 
-This document summarizes licensing by project boundary. Existing upstream and file-level license notices remain authoritative; this summary does not replace or relicense them. The project-specific text above the GPL appendix is AI-generated and follows the Public Domain policy below; the reproduced GNU license retains the Free Software Foundation's notice and copying terms.
+This document summarizes licensing by project boundary. Existing upstream and file-level license notices remain authoritative; this summary does not replace or relicense them. The reproduced GNU license retains the Free Software Foundation's notice and copying terms.
 
 - `vendor/` contains vendored Linux/Android kernel sources under GPL terms. Preserve each source file's original SPDX notice and copyright attribution. The tree includes GPL-2.0, GPL-2.0-only, GPL-2.0-or-later, and GPL-2.0 with the Linux syscall note; the notice on each source governs its exact terms and any exception.
-- AI-generated content newly created for this project in `glue/`, `kernelsu/`, `lkm4ctr_checker/`, and other project-owned locations outside `vendor/` is treated as Public Domain under the project's provenance policy because such content is not copyrightable. This is not a copyright waiver, dedication, or license such as CC0, WTFPL, or 0BSD: no copyright subsists in that content to be waived or abandoned. This rule does not reclassify vendored, pre-existing, third-party, or mixed-provenance material.
 
 The full GNU General Public License, version 2, is reproduced below for the GPL-covered vendor sources. Individual SPDX notices and any stated exceptions or later-version options remain controlling.
 

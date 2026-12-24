@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * ip6t_nat_shim.h - 把内核未导出的 9 个符号重定向到本模块的 shim。
+ * ip6t_nat_shim.h - redirect 9 unexported kernel symbols to shims in this module.
  *
- * 本机内核 CONFIG_IP6_NF_NAT=n + CONFIG_TRIM_UNUSED_KSYMS=y，这些函数存在
- * （kallsyms 可见）但没有导出条目。这里用宏把调用/取地址改名为 shim，shim 再用
- * 加载时传入的运行时地址调用真实函数。
+ * This kernel has CONFIG_IP6_NF_NAT=n + CONFIG_TRIM_UNUSED_KSYMS=y: the functions exist
+ * (visible in kallsyms) but are not exported. Macros rename calls/address-of to the shims, which call
+ * the real functions through runtime addresses passed at load time.
  *
- * 由 -include 强制插到 ip6table_nat.c 所有 include 之前，内核头文件里的 extern
- * 声明会一并改名，签名由编译器校验（因此本文件不需要再写前置声明）。
+ * Force-included with -include ahead of every include in ip6table_nat.c, so extern declarations in
+ * kernel headers are renamed too and the compiler checks signatures (no forward declarations needed here).
  */
 #ifndef IP6T_NAT_SHIM_H
 #define IP6T_NAT_SHIM_H

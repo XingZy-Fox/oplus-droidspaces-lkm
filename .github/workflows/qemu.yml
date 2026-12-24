@@ -5,9 +5,9 @@ run-name: QEMU smoke · ${{ inputs.kmi || 'all' }}
 # under QEMU with the modules in the initramfs, and check that they load.
 # It never packages a module zip and never publishes anything.
 #
-# 只做构建与测试的 workflow：编一个 KMI 的模块，在 QEMU 里启动同一棵 DDK 内核树
-# 编出来的 Image，用 initramfs 里的 init 逐个 insmod 并检查结果。
-# 不打包模块 zip，不发布任何东西。
+# Build and test only: build one KMI's modules, boot the Image built from the same DDK
+# kernel tree in QEMU, and let init in the initramfs insmod each one and check results.
+# No module zip, nothing published.
 
 on:
   workflow_dispatch:
@@ -115,9 +115,9 @@ jobs:
             gunzip -c "$KDIR/arch/arm64/boot/Image.gz" > "$GITHUB_WORKSPACE/qemu-out/Image"
             IMG="$GITHUB_WORKSPACE/qemu-out/Image"
           elif [ -f "$KDIR/vmlinux" ]; then
-            # DDK 只给链接好的 vmlinux，没有 arch/arm64/boot/Image。
-            # Image 本来就是 vmlinux 的 objcopy（arch/arm64/boot/Makefile），
-            # 所以直接做这一步，避免触发整棵内核重编。
+            # The DDK only ships the linked vmlinux, not arch/arm64/boot/Image.
+            # Image is just an objcopy of vmlinux (arch/arm64/boot/Makefile),
+            # so do that step directly instead of triggering a full kernel rebuild.
             #
             # The DDK ships a linked vmlinux but no arch/arm64/boot/Image.
             # Image is just an objcopy of vmlinux (arch/arm64/boot/Makefile),
@@ -136,7 +136,7 @@ jobs:
           ls -la "$GITHUB_WORKSPACE/qemu-out/Image"
 
       - name: Build kprobe coverage probe
-        # 失败不阻断：先看 QEMU 启动本身的结论，探针的编译错误在日志里同样可见。
+        # Non-blocking: check the QEMU boot result first; probe compile errors are still in the log.
         # Not fatal: the boot result is the primary signal, probe compile
         # errors are still visible in the log.
         continue-on-error: true
@@ -148,14 +148,14 @@ jobs:
           rm -rf /tmp/probe && mkdir -p /tmp/probe
           cp -r "$GITHUB_WORKSPACE/src/hk" /tmp/probe/hk
           cp "$GITHUB_WORKSPACE"/src/kprobe_probe/* /tmp/probe/
-          # 目标列表在编译期写进模块：文件名和模块参数都有长度上限，
-          # 这条列表远长于两者。
+          # The target list is compiled into the module: file names and module parameters have length
+          # limits and this list is far longer than both.
           # The target list is compiled in: both a file name component and the
           # kernel parameter buffer are far shorter than this list.
           {
             printf '#define KPROBE_TARGETS "'
-            # 覆盖三种安装入口：hk 的 *_install / *_hook，以及 cgroup_limits
-            # 自己的 ctl_probe_one 包装（它不经过 hk_*_install）。
+            # Covers three install entry points: hk's *_install / *_hook, and cgroup_limits'
+            # own ctl_probe_one wrapper (which does not go through hk_*_install).
             # Three install entry points: hk's *_install / *_hook and
             # cgroup_limits' own ctl_probe_one wrapper.
             grep -rhoE '(hk_(inline|kprobe|kretprobe|patch|redir|sighook)_(install|hook)|ctl_probe_one)\([^)]*"[A-Za-z_][A-Za-z0-9_]*"' \
@@ -166,10 +166,10 @@ jobs:
           wc -c /tmp/probe/targets.h
           make -C "$KDIR" M=/tmp/probe modules -j"$(nproc)" 2>&1 | tail -n 30
           ls -la /tmp/probe/kprobe_probe.ko
-          # 反汇编确认 __nocfi 是否真的去掉了 KCFI 检查（blr 之前不应有 hash 比较）。
+          # Disassemble to confirm __nocfi really removed the KCFI check (no hash compare before blr).
           # Disassemble the wrappers: a KCFI check compares the target's hash
           # right before the indirect branch, so a clean blr means __nocfi took.
-          # 打印到下一个符号为止（objdump 的函数之间有空行，只按空行截断会漏掉 blr）。
+          # Print up to the next symbol (objdump separates functions with blank lines; cutting at any blank line misses blr).
           # Print up to the next symbol: objdump separates functions with blank
           # lines, so cutting at the first blank line hides the indirect branch.
           dump_fn() {
@@ -186,7 +186,7 @@ jobs:
           done
 
       - name: Build ABI probe
-        # 失败不阻断，与 kprobe 探针一致；解析结论在 Extract 一步把关。
+        # Non-blocking, like the kprobe probe; the Extract step judges the resolution result.
         # Not fatal, same as the kprobe probe; the Extract step gates it.
         continue-on-error: true
         env:
@@ -195,11 +195,11 @@ jobs:
           set -euxo pipefail
           KDIR="/opt/ddk/kdir/$KMI"
           rm -rf /tmp/abi && mkdir -p /tmp/abi
-          # src/abi 是 BTF 解析器的唯一来源，构建时暂存为 ./abi。
+          # src/abi is the only source of the BTF parser; it is staged as ./abi for the build.
           # src/abi is the only source of the BTF reader; stage it as ./abi.
           cp -r "$GITHUB_WORKSPACE/src/abi" /tmp/abi/abi
           cp "$GITHUB_WORKSPACE"/src/abi_probe/* /tmp/abi/
-          # 不截断：编译错误必须整条可见。
+          # No truncation: compile errors must be visible in full.
           # No tail: every compile error must stay visible.
           make -C "$KDIR" M=/tmp/abi modules -j"$(nproc)" 2>&1
           ls -la /tmp/abi/abi_probe.ko
@@ -226,8 +226,8 @@ jobs:
             cp "$f" "$MODS/$p-$n"
           done
 
-          # 可选：加载前去掉 __versions，验证「没有 CRC 表也能加载」这根单二进制支柱。
-          # vermagic 保持原样，所以这仍然是对同一个 KMI 的测试。
+          # Optional: strip __versions before loading, to verify that loading without a CRC table works, the pillar of the single binary.
+          # vermagic is unchanged, so this still tests the same KMI.
           # Optional: drop __versions before loading, to prove that pillar of
           # the single-binary plan. The vermagic is untouched, so this is
           # still a test against the same KMI.
@@ -238,12 +238,12 @@ jobs:
             done
           fi
 
-          # kprobe 覆盖探针最后加载（目标列表已编译进模块）。
+          # The kprobe coverage probe loads last (target list compiled into the module).
           # The kprobe coverage probe loads last (the target list is compiled in).
           if [ -f /tmp/probe/kprobe_probe.ko ]; then
-            # 文件名冒号后的部分会作为模块参数传进去（scripts/qemu_init.c）。
-            # sym_addrs= 用来验证安装期符号表优先于所有探针路径：
-            # hk_fixture_symbol 在内核里根本不存在。
+            # The part of the file name after the colon is passed as module parameters (scripts/qemu_init.c).
+            # sym_addrs= verifies that the install-time symbol table takes priority over every probe path:
+            # hk_fixture_symbol does not exist in the kernel at all.
             # The part after the colon in the file name becomes the module
             # parameters (scripts/qemu_init.c). sym_addrs= proves the
             # install-time table wins over every probe path: the name does
@@ -251,7 +251,7 @@ jobs:
             cp /tmp/probe/kprobe_probe.ko \
               "$MODS/10-kprobe_probe.ko:sym_addrs=hk_fixture_symbol=0xffff0000000abcde"
           fi
-          # ABI 探针不依赖其它模块，最先加载。
+          # The ABI probe depends on no other module, so it loads first.
           # The ABI probe depends on nothing, so it loads first.
           if [ -f /tmp/abi/abi_probe.ko ]; then
             cp /tmp/abi/abi_probe.ko "$MODS/00-abi_probe.ko"
@@ -268,7 +268,7 @@ jobs:
             --mods "$MODS" \
             --out "$GITHUB_WORKSPACE/qemu-out/initramfs.cpio.gz"
 
-          # 跨 KMI 任务从这里读目标内核的 vermagic。
+          # The cross-KMI job reads the target kernel's vermagic from here.
           # The cross-KMI job reads the target kernel's vermagic from here.
           for _f in "$GITHUB_WORKSPACE"/out/*.ko; do
             cp "$_f" "$GITHUB_WORKSPACE/qemu-out/vermagic-ref.ko"
@@ -319,20 +319,20 @@ jobs:
         run: |
           set -uo pipefail
           fail=0
-          # 串口输出是 CRLF，$line 末尾会带 \r，比较前先去掉。
+          # Serial output is CRLF, so $line ends with \r; strip it before comparing.
           # The serial console is CRLF, so strip the trailing \r before comparing.
           if ! grep -aq QEMU_SMOKE_DONE qemu-console.log; then
             echo "::error::内核没有走到 QEMU_SMOKE_DONE（panic 或控制台不可用）/ the kernel never reached QEMU_SMOKE_DONE (panic or no console)"
             fail=1
           fi
-          # 必需：所有 KMI 上都能加载的核心模块。
+          # Required: core modules that load on every KMI.
           # Required: the core modules that load on every KMI.
           for m in droidspaces_core; do
-            # 内核日志会插进 init 的分行输出里，所以看 RESULT 行及其后两行，
-            # 而不是要求 rc=0 ok 与 RESULT 在同一行。
+            # Kernel logs get interleaved with init's output, so look at the RESULT line and the two after it
+            # instead of requiring rc=0 ok on the RESULT line itself.
             # Kernel log output interleaves with the init's multi-part line,
             # so look at the RESULT line plus the next two.
-            # 窗口到下一个 RESULT 行为止：后一个模块的 rc=0 ok 不能替这一个作证。
+            # The window ends at the next RESULT line: a later module's rc=0 ok must not count for this one.
             # The window stops at the next RESULT line: the following module's
             # "rc=0 ok" must not vouch for this one.
             line=$(grep -aA3 -E "RESULT [0-9]+-${m}-" qemu-console.log | head -4 | tr -d '\r' \
@@ -340,10 +340,10 @@ jobs:
             echo "$m: $(echo "$line" | head -1)"
             echo "$line" | grep -q "rc=0 ok" || { echo "::error::$m 没有加载 / did not load"; fail=1; }
           done
-          # 仅记录：依赖内核配置或厂商符号（vkms 依赖 drm、mali_nsfix 依赖
-          # 厂商 kbase），QEMU 的 GKI 内核缺它们不算回归。droidspaces_core 内的
-          # 组件（pids/cpu/uart_guard/devtmpfs/ip6nat/macvlan）各自独立降级，模块整体
-          # 加载成功不代表每个组件都初始化成功。
+          # Recorded only: depends on kernel config or vendor symbols (vkms needs drm, mali_nsfix needs
+          # the vendor kbase); their absence on QEMU's GKI kernel is not a regression. The components in droidspaces_core
+          # (pids/cpu/uart_guard/devtmpfs/ip6nat/macvlan) degrade independently; the module loading
+          # does not mean every component initialised.
           # Informational only: these depend on kernel configuration or vendor
           # symbols, so a miss in QEMU is not a regression. Components inside
           # droidspaces_core degrade independently.
@@ -383,7 +383,7 @@ jobs:
           grep -aE 'ABI-(BTF|FALLBACK|OFFSET)' qemu-console.log | tr -d '\r' > abi-coverage.txt || true
           cat abi-coverage.txt
           if grep -q 'ABI-BTF btf=absent' abi-coverage.txt; then
-            # 内核没有 BTF：唯一依据是静态回退表，必须整表齐全且零错值。
+            # The kernel has no BTF: the static fallback table is the only source, so it must be complete with zero wrong values.
             # No BTF in this kernel: the static table is the only source, so
             # it must be complete and free of wrong values.
             if ! grep -qE 'ABI-FALLBACK kmi=[^ ]+ summary checked=[1-9][0-9]* match=[1-9][0-9]* mismatch=0 missing=0' abi-coverage.txt; then
@@ -391,13 +391,13 @@ jobs:
               exit 1
             fi
           else
-            # 设备内 BTF 解析值必须与 DDK 编译期 offsetof 一致。
+            # Values parsed from BTF on the device must match the DDK's compile-time offsetof.
             # The in-kernel BTF values must equal the DDK compile-time offsets.
             if ! grep -qE 'ABI-BTF summary checked=[1-9][0-9]* match=[1-9][0-9]* mismatch=0 missing=0' abi-coverage.txt; then
               echo "::error::ABI 探针结果不一致 / the ABI probe reported a mismatch"
               exit 1
             fi
-            # 静态回退表只作兜底：BTF 已是权威来源，表里缺项可以，错值不行。
+            # The static fallback table is only a backstop: BTF is authoritative; missing entries are fine, wrong values are not.
             # The static table is a fallback only: with BTF authoritative,
             # missing entries are fine but wrong ones are not.
             if grep -q 'ABI-FALLBACK kmi=' abi-coverage.txt &&
@@ -419,9 +419,9 @@ jobs:
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------
-  # 跨 KMI 实测：用 cross_from 的 DDK 编译模块，改写成这次的 vermagic 并去掉
-  # __versions，然后在本次 KMI 的内核里加载。这是单二进制目标的第一次真实
-  # 检验：代码是用另一套头文件编的，运行期靠 ds_abi 自校验兜底。
+  # Cross-KMI test: compile the modules with the cross_from DDK, rewrite to this vermagic and drop
+  # __versions, then load into this KMI's kernel. This is the first real check of the single-binary
+  # goal: the code was compiled against different headers and relies on ds_abi self-checks at runtime.
   #
   # Cross-KMI trial: build with cross_from's DDK, retarget to this KMI's
   # vermagic (and drop __versions), then load them in this KMI's kernel. It
@@ -567,7 +567,7 @@ jobs:
       - name: Boot
         run: |
           set -uo pipefail
-          # download-artifact 保留上传时的相对路径，文件可能在 cross/qemu-out/ 下。
+          # download-artifact keeps the upload's relative paths, so the file may be under cross/qemu-out/.
           # download-artifact keeps the uploaded relative path, so the file
           # may sit under cross/qemu-out/.
           INITRD=$(find cross -name initramfs-cross.cpio.gz | head -1)
@@ -592,7 +592,7 @@ jobs:
             echo "::error::跨 KMI 启动没有走到 QEMU_SMOKE_DONE / the cross-KMI boot never finished"
             fail=1
           fi
-          # QEMU_SMOKE_DONE 只说明脚本跑完；核心模块必须真的加载成功。
+          # QEMU_SMOKE_DONE only means the script finished; the core module must actually load.
           # QEMU_SMOKE_DONE only means the script ran; the core modules must load.
           for m in droidspaces_core; do
             line=$(grep -aA2 -E "RESULT [0-9]+-${m}-" qemu-cross-console.log | head -3 | tr -d '\r' \

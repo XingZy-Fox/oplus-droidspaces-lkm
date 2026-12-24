@@ -1,43 +1,43 @@
 #!/usr/bin/env python3
-"""把 vkms 对 DEBUG_FS 专属 drm 符号的依赖去掉。
+"""Remove vkms's dependency on DEBUG_FS-only drm symbols.
 
-为什么需要
+Why it is needed
 ----------
-`drivers/gpu/drm/Makefile` 里：
+In `drivers/gpu/drm/Makefile`:
 
     drm-$(CONFIG_DEBUG_FS) += drm_debugfs.o drm_debugfs_crc.o
 
-也就是说 `drm_debugfs_create_files()` 和 `drm_crtc_add_crc_entry()` **只在
-CONFIG_DEBUG_FS=y 的内核里存在**。GKI 的 gki_defconfig 没有显式打开 DEBUG_FS
-（它没有默认值），所以相当一部分真机是 n —— 那些内核里这两个符号压根不存在，
-vkms 直接 "Unknown symbol" 装不上。GKI 的 CONFIG_DRM=y 是编进内核的，所以
-这和 drm 加载时序无关。
+So `drm_debugfs_create_files()` and `drm_crtc_add_crc_entry()` **exist only
+in kernels with CONFIG_DEBUG_FS=y**. GKI's gki_defconfig does not enable DEBUG_FS explicitly
+(it has no default), so many devices have n: on those kernels the two symbols do not exist
+and vkms fails with "Unknown symbol". GKI's CONFIG_DRM=y is built in, so
+this has nothing to do with drm load order.
 
-不同内核版本的 vkms 用的地方不一样：
+vkms uses them in different places across kernel versions:
 
-    5.10     vkms_composer.c 里 CRC 上报一处；没有 debugfs 配置展示
-    5.15+    vkms_composer.c 里 CRC 上报 + vkms_drv.c 里 debugfs 配置展示
+    5.10     one CRC report in vkms_composer.c; no debugfs config display
+    5.15+    CRC report in vkms_composer.c + debugfs config display in vkms_drv.c
 
-所以每个补丁点都按"**这个版本用不用这个符号**"来判断：
-  - 文件里没有这个符号        -> 无事可做，算成功
-  - 有符号且调用点形状匹配    -> 替换掉
-  - 有符号但形状不匹配        -> 失败（返回非 0，让构建脚本跳过出货）
-    这一条很重要：宁可不出货，也不要出一个"编过了但装不上"的 vkms。
+So each patch point is judged by "**does this version use the symbol**":
+  - the file does not contain the symbol   -> nothing to do, success
+  - symbol present, call shape matches     -> replace
+  - symbol present, shape does not match   -> fail (non-zero, the build script does not ship it)
+    This matters: better not to ship than to ship a vkms that "builds but cannot load".
 
-两处都是纯调试功能：CRC 是给 igt 之类的工具用的，debugfs 是把 vkms 配置
-打到 debugfs 里。容器要的是 /dev/dri/renderD128 这个 render node，和它们无关。
+Both are debug-only: CRC is for tools like igt, debugfs prints the vkms config
+to debugfs. Containers need the render node /dev/dri/renderD128, unrelated to both.
 
-第三处（drmm_crtc_init_with_planes）
+The third place (drmm_crtc_init_with_planes)
 -----------------------------------
-6.12 的小米系内核（issue #3 K90PM / #4 一加15）没导出这个符号，vkms 直接装不上。
-换成 `drm_crtc_init_with_planes`：
+6.12 Xiaomi kernels (issue #3 K90PM / #4 OnePlus 15) do not export this symbol and vkms fails to load.
+replaced with `drm_crtc_init_with_planes`:
 
-  * 两者签名**完全相同**（都是 variadic：... funcs, const char *name, ...），
-    上游 6.12 的 drm_crtc.c 里两个都是 EXPORT_SYMBOL，是 drop-in 替换；
-  * 语义差异只有清理方式 —— drmm_ 版注册 devres 自动清理，非 drmm 版依赖
-    调用方。而 vkms 的 CRTC 挂在 drm_mode_config 的 crtc_list 上，
-    drm_mode_config_cleanup() 会统一调 drm_crtc_cleanup()，所以不会泄漏；
-  * 厂商裁的通常是较新的 drmm_ 那个，老的非 drmm 版基本都还导着。
+  * **identical** signatures (both variadic: ... funcs, const char *name, ...),
+    both EXPORT_SYMBOL in drm_crtc.c of upstream 6.12, a drop-in replacement;
+  * the only semantic difference is cleanup: the drmm_ variant registers devres cleanup, the other relies
+    on the caller. The vkms CRTC is on drm_mode_config's crtc_list and
+    drm_mode_config_cleanup() calls drm_crtc_cleanup() for all of them, so nothing leaks;
+  * vendors usually trim the newer drmm_ one; the old variant is mostly still exported.
 """
 
 import sys as _sys
@@ -73,16 +73,16 @@ def patch_composer(root: pathlib.Path) -> bool:
     old = ("\twhile (frame_start <= frame_end)\n"
            f"\t\t{CRC_SYM}(crtc, true, frame_start++, &crc32);")
     new = """	/*
-	 * [VKMS_CRC_DISABLED] drm_crtc_add_crc_entry() 由 drm_debugfs_crc.o
-	 * 提供，那个文件只在 CONFIG_DEBUG_FS=y 时编译。真机常为 n，符号
-	 * 不存在会让整个 vkms 装不上。CRC 只给调试工具用，这里去掉上报，
-	 * 保留计数让变量仍被使用。
+	 * [VKMS_CRC_DISABLED] drm_crtc_add_crc_entry() is provided by drm_debugfs_crc.o,
+	 * which is built only with CONFIG_DEBUG_FS=y. Real devices often have it off, and the missing
+	 * symbol would stop all of vkms from loading. CRC is only for debug tools, so drop the report
+	 * and keep the count so the variable is still used.
 	 */
 	while (frame_start <= frame_end)
 		frame_start++;"""
 
     if old not in s:
-        # 兜底：把包含该符号的那一行整行换成计数自增，缩进沿用原行
+        # Fallback: replace the whole line containing the symbol with a counter increment, keeping the indentation
         pat = re.compile(r"^(\s*)" + re.escape(CRC_SYM) + r"\(.*$", re.M)
         m = pat.search(s)
         if not m:
@@ -116,12 +116,12 @@ def patch_drv(root: pathlib.Path) -> bool:
     old = (f"\tdrm_debugfs_create_files(vkms_config_debugfs_list, ARRAY_SIZE(vkms_config_debugfs_list),\n"
            "\t\t\t\t minor->debugfs_root, minor);")
     new = """	/*
-	 * [VKMS_DEBUGFS_DISABLED] drm_debugfs_create_files() 同样由
-	 * drm_debugfs.o 提供，只在 CONFIG_DEBUG_FS=y 时编译。去掉调用，
-	 * 保留函数本身（它仍被 drm_minor 的 debugfs 回调指针引用）。
+	 * [VKMS_DEBUGFS_DISABLED] drm_debugfs_create_files() is likewise provided by
+	 * drm_debugfs.o, built only with CONFIG_DEBUG_FS=y. Drop the call but
+	 * keep the function (the debugfs callback pointer of drm_minor still references it).
 	 *
-	 * 列表本身保留一个引用，否则 vkms_config_debugfs_list 变成未使用的
-	 * static 常量，-Wunused-const-variable 会告警。
+	 * Keep one reference to the list itself, or vkms_config_debugfs_list becomes an unused
+	 * static const and -Wunused-const-variable warns.
 	 */
 	(void)minor;
 	(void)vkms_config_debugfs_list;"""
@@ -142,10 +142,10 @@ CRTC_FILE = "vkms_crtc.c"
 
 
 def patch_crtc(root: pathlib.Path) -> bool:
-    """把 drmm_crtc_init_with_planes 换成 drm_crtc_init_with_planes。
+    """Replace drmm_crtc_init_with_planes with drm_crtc_init_with_planes.
 
-    两者签名相同（都是 variadic），上游都 EXPORT_SYMBOL，所以是纯改名。
-    厂商内核常只裁较新的 drmm_ 版本。
+    Same signature (both variadic), both EXPORT_SYMBOL upstream, so purely a rename.
+    Vendor kernels often trim only the newer drmm_ variant.
     """
     p = root / CRTC_FILE
     if not p.exists():
@@ -165,8 +165,8 @@ def patch_crtc(root: pathlib.Path) -> bool:
         print(t("sym_unused", name=CRTC_FILE, sym=CRTC_SYM_DRMM))
         return True
 
-    # 注释独占一行放在调用语句之前（不要插在 "ret = " 和函数名之间，
-    # 那样虽然合法但把赋值拆成两行，很难读）。
+    # Put the comment on its own line before the call statement (not between "ret = " and the function name;
+    # that is legal but splits the assignment over two lines and reads badly).
     out = []
     for line in s.split("\n"):
         if CRTC_SYM_DRMM + "(" in line:

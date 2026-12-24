@@ -1,4 +1,3 @@
-/* Public Domain since creation (AI-generated; no copyright subsists; not CC0). */
 /*
  * shadow_hook - tiny ftrace/kprobe-based function hijacking ABI shared by the
  * shadow_hijack / vendor_kernel subsystems.
@@ -172,16 +171,16 @@ struct shadow_hook {
 	struct ftrace_ops	ops;
 #else
 	/*
-	 * [INLINE] 混合后端：优先 inline 文本改写，失败再回落 kprobe。
+	 * [INLINE] hybrid backend: inline text patching first, kprobe on failure.
 	 *
-	 * inline 没有每次调用的异常开销，但要求函数入口能容纳改写窗口；
-	 * 像 __arm64_sys_msgget 这种极短的 syscall 包装可能装不下，此时回落
-	 * 到 kprobe。热路径（fork/clone/copy_namespaces/wake_up_new_task 等）
-	 * 通常都能走 inline。
+	 * Inline has no per-call exception overhead but needs an entry that can hold the patch window;
+	 * very short syscall wrappers like __arm64_sys_msgget may not, and fall back
+	 * to kprobe. Hot paths (fork/clone/copy_namespaces/wake_up_new_task etc.)
+	 * can usually use inline.
 	 */
 	struct hk_inline	inline_hook;
 	bool			inline_active;
-	struct kprobe		kp;		/* 仅 inline 失败时使用 */
+	struct kprobe		kp;		/* used only when inline fails */
 #endif
 	bool			installed;
 	struct kretprobe	retprobe;

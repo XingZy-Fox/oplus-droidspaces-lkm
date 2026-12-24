@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * droidspaces_core - 仓库自有容器组件合并成的单个模块
+ * droidspaces_core - this repository's own container components merged into one module
  *
- * 一次装载、一份 hk 引擎、一个 vermagic。各功能走组件表（component.c）：
+ * One load, one hk engine, one vermagic. Features go through the component table (component.c):
  *
- *   - 每个组件独立 init，失败只降级，其余照常工作；
- *   - 卸载时逆序回收；
- *   - component_blacklist=pids,cpu 可在装载时跳过指定组件。
+ *   - each component initialises independently; a failure only degrades, the rest keep working;
+ *   - unload releases them in reverse order;
+ *   - component_blacklist=pids,cpu skips components at load time.
  *
- * hk 引擎由本文件在组件启动前统一初始化一次；各组件自己的 hk_init 拿到
- * -EALREADY 视为成功。卸载时等所有组件回收完再统一 teardown。
+ * This file initialises the hk engine once before starting components; -EALREADY from a
+ * component's own hk_init counts as success. Teardown happens after all components are released.
  */
 #include <linux/init.h>
 #include <linux/module.h>

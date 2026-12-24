@@ -1,4 +1,3 @@
-/* Public Domain since creation (AI-generated; no copyright subsists; not CC0). */
 /*
  * vendor_kernel_ovl_vfs_compat.h - lkm4ctr [BUILD-COMPAT]: the single, unified
  * VFS/fs_context compatibility layer for the single vendored overlayfs source
@@ -135,7 +134,7 @@ int vfs_path_lookup(struct dentry *dentry, struct vfsmount *mnt,
 #define VNS_OVL_VFSC_DTMPFILE_ENTRY(X) X(d_tmpfile)
 #endif
 
-/* d_parent_ino() 是 6.12 新增（fs/dcache.c, EXPORT_SYMBOL）。 */
+/* d_parent_ino() is new in 6.12 (fs/dcache.c, EXPORT_SYMBOL). */
 #define VNS_OVL_HAVE_D_PARENT_INO (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
 #if VNS_OVL_HAVE_D_PARENT_INO
 #define VNS_OVL_VFSC_PARENT_INO_ENTRY(X) X(d_parent_ino)
@@ -144,12 +143,12 @@ int vfs_path_lookup(struct dentry *dentry, struct vfsmount *mnt,
 #endif
 
 /*
- * generic_encode_ino32_fh()：6.9 引入（fs/exportfs/expfs.c, EXPORT_SYMBOL）。
+ * generic_encode_ino32_fh(): introduced in 6.9 (fs/exportfs/expfs.c, EXPORT_SYMBOL).
  *
- * ovl 用它做默认编码器的判定：
+ * ovl uses it to detect the default encoder:
  *   if (sb->s_export_op->encode_fh == generic_encode_ino32_fh)
- * 这是运行时比较，不是编译期初始化器，所以 (*ptr) 形式可用。
- * 6.9 以下由下面的 #define ... NULL 降级处理（那时默认编码器就是 NULL）。
+ * This is a runtime comparison, not a compile-time initialiser, so the (*ptr) form works.
+ * Below 6.9 the #define ... NULL below degrades it (the default encoder is NULL there).
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0)
 #define VNS_OVL_VFSC_INO32FH_ENTRY(X) X(generic_encode_ino32_fh)
@@ -170,17 +169,17 @@ int vfs_path_lookup(struct dentry *dentry, struct vfsmount *mnt,
 #endif
 
 /*
- * kmem_cache_alloc_lru 的三种取法：
+ * Three ways to get kmem_cache_alloc_lru:
  *
- *   [6.0, 6.10)   普通函数 kmem_cache_alloc_lru
- *   [6.10, ...)   宏 + kmem_cache_alloc_lru_noprof
- *   <6.0          没有这个函数
+ *   [6.0, 6.10)   plain function kmem_cache_alloc_lru
+ *   [6.10, ...)   macro + kmem_cache_alloc_lru_noprof
+ *   <6.0          no such function
  *
- * 分界点是 6.10（不是 6.12）：6.10 引入 alloc_hooks 包装，
- * kmem_cache_alloc_lru 从此变成宏，真正的符号叫 _noprof。
+ * The boundary is 6.10 (not 6.12): 6.10 introduced the alloc_hooks wrapper,
+ * kmem_cache_alloc_lru became a macro and the real symbol is named _noprof.
  *
- * 三个宏是**并列**的，不是嵌套 —— 嵌套会让 HAVE 为 false 时
- * 后面两个未定义。
+ * The three macros are **siblings**, not nested: nesting would leave the latter two undefined
+ * when HAVE is false.
  */
 #if VNS_OVL_HAVE_KMEM_CACHE_ALLOC_LRU && \
 	LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0)
@@ -197,12 +196,12 @@ int vfs_path_lookup(struct dentry *dentry, struct vfsmount *mnt,
 #endif
 
 /*
- * percpu_counter 的 _many 变体是 6.6 引入的：
+ * The _many variants of percpu_counter came in 6.6:
  *   <6.6   __percpu_counter_init(fbc, amount, gfp, key)
  *          percpu_counter_destroy(fbc)
  *   >=6.6  __percpu_counter_init_many(fbc, amount, gfp, nr, key)
  *          percpu_counter_destroy_many(fbc, nr)
- * 源码在 6.6+ 会调到 _many 名字（percpu_counter_init 宏展开）。
+ * on 6.6+ the source ends up calling the _many names (percpu_counter_init macro expansion).
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 #define VNS_OVL_VFSC_PCPU_INIT_ENTRY(X) X(__percpu_counter_init_many)
@@ -815,10 +814,10 @@ static inline void generic_fill_statx_attr(struct inode *inode, struct kstat *st
 
 #if VNS_OVL_TIER_OLD
 /*
- * [OLD-TIER] 下面这批在 5.10 上同样可能被裁：
- * 它们都不涉及 idmap 参数（5.10 没有 idmapped mounts），
- * 源码里的 [TIER-OLD] 分支用的是旧签名，typeof() 能取到正确类型。
- * kmem_cache_alloc_lru 例外 —— 它是 6.0 才引入的，5.10 上不存在。
+ * [OLD-TIER] the following may also be trimmed on 5.10:
+ * none involves an idmap argument (5.10 has no idmapped mounts);
+ * the [TIER-OLD] branches use the old signatures, so typeof() gets the right types.
+ * Except kmem_cache_alloc_lru, introduced in 6.0 and absent on 5.10.
  */
 #define VNS_OVL_VFS_COMPAT_LIST(X) \
 	X(mount_nodev) \
@@ -1046,20 +1045,20 @@ VNS_OVL_VFS_COMPAT_LIST_BF(VNS_OVL_VFSC_DECLARE)
 #define finish_open (*vns_ovl_vfsc_finish_open)
 
 /*
- * kmem_cache_alloc_lru 在 6.12 上是宏（见 VNS_OVL_VFSC_KMLRU_NO_PROF_ENTRY），
- * 只有 6.0~6.11 能直接用这个符号名。
+ * kmem_cache_alloc_lru is a macro on 6.12 (see VNS_OVL_VFSC_KMLRU_NO_PROF_ENTRY);
+ * only 6.0~6.11 can use this symbol name directly.
  */
-/* generic_encode_ino32_fh：6.9+ 走运行时指针（调用点是运行期比较）。 */
+/* generic_encode_ino32_fh: runtime pointer on 6.9+ (the call site compares at runtime). */
 /*
- * capable_wrt_inode_uidgid：源码按 3 参数调用（idmap, inode, cap），
- * MID/NEW 的内核也是 3 参数 —— 只有第一个参数类型随版本变
- * （5.12~6.2 是 struct user_namespace *，6.3+ 是 struct mnt_idmap *）。
- * typeof() 取当前内核的真实类型，所以对象式宏就够。
+ * capable_wrt_inode_uidgid: the source calls it with 3 arguments (idmap, inode, cap) and
+ * MID/NEW kernels take 3 too; only the first argument's type varies by version
+ * (struct user_namespace * in 5.12~6.2, struct mnt_idmap * from 6.3).
+ * typeof() takes the current kernel's real type, so an object-like macro is enough.
  *
- * 实测（Meizu 21 Pro / 6.1.25 的 boot.img 导出表）：这个符号**没有导出**，
- * 而它是 lkm4ctr 在 6.1 上唯一缺的符号 —— issue #2 的根因。
- * OLD 块原本有自引用宏（丢 idmap 后调真函数），对 5.10 正确（那边只要
- * 2 参数），但 MID/NEW 一直没有重定向，所以是静态导入。
+ * Measured (boot.img export table of Meizu 21 Pro / 6.1.25): this symbol is **not exported**,
+ * and it was the only symbol lkm4ctr lacked on 6.1: the root cause of issue #2.
+ * The OLD block had a self-referential macro (drop idmap, call the real function), right for 5.10 (which takes
+ * 2 arguments), but MID/NEW never redirected it, so it was a static import.
  */
 #define capable_wrt_inode_uidgid (*vns_ovl_vfsc_capable_wrt_inode_uidgid)
 
@@ -1121,9 +1120,9 @@ static inline void vns_ovl_revert_creds_compat(const struct cred *revert_cred)
 #define vma_set_file (*vns_ovl_vfsc_vma_set_file)
 #endif
 
-/* [NEW-TIER] 6.6 / 6.12 上同样可能被裁的 VFS 辅助函数。
-* generic_read_dir 不在这里 —— 它在 readdir.c 里被取地址，
-* (*ptr) 不是编译期常量，用 compat.c 的同名转发函数。 */
+/* [NEW-TIER] VFS helpers that may also be trimmed on 6.6 / 6.12.
+* generic_read_dir is not here: its address is taken in readdir.c and
+* (*ptr) is not a compile-time constant, so the forwarder in compat.c is used. */
 #define __insert_inode_hash (*vns_ovl_vfsc___insert_inode_hash)
 #define clear_inode (*vns_ovl_vfsc_clear_inode)
 #define clear_nlink (*vns_ovl_vfsc_clear_nlink)
@@ -1202,15 +1201,15 @@ static inline void vns_ovl_revert_creds_compat(const struct cred *revert_cred)
 #define get_cached_acl_rcu (*vns_ovl_vfsc_get_cached_acl_rcu)
 /* get_acl: not redirected (see header comment). */
 /*
- * capable_wrt_inode_uidgid：源码按 3 参数调用（idmap, inode, cap），
- * MID/NEW 的内核也是 3 参数 —— 只有第一个参数类型随版本变
- * （5.12~6.2 是 struct user_namespace *，6.3+ 是 struct mnt_idmap *）。
- * typeof() 取当前内核的真实类型，所以对象式宏就够。
+ * capable_wrt_inode_uidgid: the source calls it with 3 arguments (idmap, inode, cap) and
+ * MID/NEW kernels take 3 too; only the first argument's type varies by version
+ * (struct user_namespace * in 5.12~6.2, struct mnt_idmap * from 6.3).
+ * typeof() takes the current kernel's real type, so an object-like macro is enough.
  *
- * 实测（Meizu 21 Pro / 6.1.25 的 boot.img 导出表）：这个符号**没有导出**，
- * 而它是 lkm4ctr 在 6.1 上唯一缺的符号 —— issue #2 的根因。
- * OLD 块原本有自引用宏（丢 idmap 后调真函数），对 5.10 正确（那边只要
- * 2 参数），但 MID/NEW 一直没有重定向，所以是静态导入。
+ * Measured (boot.img export table of Meizu 21 Pro / 6.1.25): this symbol is **not exported**,
+ * and it was the only symbol lkm4ctr lacked on 6.1: the root cause of issue #2.
+ * The OLD block had a self-referential macro (drop idmap, call the real function), right for 5.10 (which takes
+ * 2 arguments), but MID/NEW never redirected it, so it was a static import.
  */
 #define capable_wrt_inode_uidgid (*vns_ovl_vfsc_capable_wrt_inode_uidgid)
 
@@ -1305,9 +1304,9 @@ static inline void vns_ovl_revert_creds_compat(const struct cred *revert_cred)
 #endif /* MID */
 
 #if VNS_OVL_TIER_OLD
-/* generic_read_dir 不在这里 #define：readdir.c 里是
- * .read = generic_read_dir（取地址），(*ptr) 不是编译期常量，
- * 所以用 compat.c 里的同名转发函数。同 MID 层的处理。 */
+/* generic_read_dir is not #defined here: readdir.c has
+ * .read = generic_read_dir (address taken) and (*ptr) is not a compile-time constant,
+ * so the forwarder in compat.c is used. Same as the MID tier. */
 #define mount_nodev (*vns_ovl_vfsc_mount_nodev)
 #define prepare_creds (*vns_ovl_vfsc_prepare_creds)
 #define errseq_sample (*vns_ovl_vfsc_errseq_sample)
@@ -1467,9 +1466,9 @@ static inline void vns_ovl_revert_creds_compat(const struct cred *revert_cred)
 #define vfs_path_lookup (*vns_ovl_vfsc_vfs_path_lookup)
 #define rw_verify_area (*vns_ovl_vfsc_rw_verify_area)
 #define d_tmpfile (*vns_ovl_vfsc_d_tmpfile)
-	/* [OLD-TIER] 5.10 上同样可能被裁的 VFS 辅助函数。
-	 * 这批都不涉及 idmap 参数（5.10 没有 idmapped mounts），
-	 * 直接指向运行时解析的指针即可。 */
+	/* [OLD-TIER] VFS helpers that may also be trimmed on 5.10.
+	 * None involves an idmap argument (5.10 has no idmapped mounts),
+	 * so just point at the runtime-resolved pointers. */
 #define __insert_inode_hash (*vns_ovl_vfsc___insert_inode_hash)
 #define clear_inode (*vns_ovl_vfsc_clear_inode)
 #define clear_nlink (*vns_ovl_vfsc_clear_nlink)

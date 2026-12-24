@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * droid_lkm_pids — pids 控制器仿真（6.1 移植版）
+ * droid_lkm_pids: pids controller emulation (6.1 port)
  *
- * 移植自 ai-luo2006/droidspaces-6.12-pmb110 的 Plan B 设计，针对
+ * Ported from the Plan B design of ai-luo2006/droidspaces-6.12-pmb110, for
  * OPPO Find X7 / MT6989 / 6.1.157-android14-11 / KMI android14-6.1。
  *
- * 与 6.12 原版的差异：
- *   - 不依赖 HooKern / Type_info / KernCall 框架，探针用 KallRecon 解析后的
- *     可选 register_kprobe()（见 common.c，解析不到就降级不装）；
- *   - hk_regs_return() 等价为 regs->pc = regs->regs[30]（arm64 LR）；
- *   - 显示层用 kretprobe 追加输出，不用 inline hook；
- *   - KallRecon 复用本仓库 net_ip6nat/kr/ 的 6.1 版。
+ * Differences from the 6.12 original:
+ *   - no HooKern / Type_info / KernCall framework; probes use an optional register_kprobe()
+ *     resolved via KallRecon (see common.c; degrade and skip if unresolved);
+ *   - hk_regs_return() is equivalent to regs->pc = regs->regs[30] (arm64 LR);
+ *   - the display layer appends output with kretprobes, no inline hook;
+ *   - KallRecon reuses the 6.1 version from this repository's net_ip6nat/kr/.
  *
- * 三层设计（与原版一致）：
- *   显示层   kretprobe 在 cgroup_controllers_show / proc_cgroupstats_show
- *            返回前追加 "pids"，让 Droidspaces 的检查项变绿
- *   文件层   cgroup_add_dfl_cftypes() 在 memory 控制器上挂
+ * Three-layer design (as in the original):
+ *   display      kretprobes append "pids" before cgroup_controllers_show / proc_cgroupstats_show
+ *            return, turning the Droidspaces check green
+ *   file         cgroup_add_dfl_cftypes() on the memory controller adds
  *            pids.max / pids.current / pids.stats
- *   执行层   kprobe 拦 cgroup_can_fork，超限时写 -EAGAIN 并直接返回
- *            （函数体不执行），cgroup_post_fork 记账 +1，
- *            cgroup_exit 记账 -1，cgroup_rmdir 清状态
+ *   enforcement  a kprobe intercepts cgroup_can_fork; over the limit it writes -EAGAIN and returns
+ *            (body not executed), cgroup_post_fork counts +1,
+ *            cgroup_exit counts -1, cgroup_rmdir clears state
  *
- * 加载方式：insmod，不设开机自启。所有探针 best-effort，
- * 装不上就跳过，内核保持原样，绝不 panic。
+ * Loading: insmod, no autostart at boot. All probes are best-effort;
+ * anything that cannot be installed is skipped, the kernel stays as it was, never panics.
  */
 
 #include <linux/module.h>
@@ -51,28 +51,28 @@
 #define pids_warn(fmt, ...)  pr_warn("[" TAG "] " fmt, ##__VA_ARGS__)
 #define pids_err(fmt, ...)   pr_err("[" TAG "] " fmt, ##__VA_ARGS__)
 
-/* ---------------------------------------------------------------- 状态 --- */
+/* ---------------------------------------------------------------- state --- */
 
-/* per-cgroup 状态，key 是 struct cgroup * */
+/* per-cgroup state, keyed by struct cgroup * */
 struct pids_priv {
-	atomic64_t counter;	/* 本 cgroup + 所有后代（层级累加） */
-	atomic64_t limit;	/* 0=未启用; S64_MAX="max" 无限 */
-	atomic_t dead;		/* 1=cgroup 已 rmdir，等待回收 */
+	atomic64_t counter;	/* this cgroup + all descendants (hierarchical sum) */
+	atomic64_t limit;	/* 0=disabled; S64_MAX="max" unlimited */
+	atomic_t dead;		/* 1=cgroup rmdir'ed, waiting to be reclaimed */
 };
 
 static DEFINE_XARRAY(pids_xa);
 
 /*
- * [安全] 条目生命周期（与 cpu 模块同样的三处缺陷）。
+ * [Safety] entry lifetime (the same three defects as in the cpu module).
  *
- * 原实现：xarray 存裸 struct cgroup *，cgroup_rmdir kprobe 里直接
- * xa_erase，而且**没有 kfree** —— 每条 pids_priv 永久泄漏。更麻烦的是
- * cgroup 释放后指针可能被新 cgroup 复用，新容器就会意外继承上一个容器
- * 的 pids 限制。
+ * Old code: bare struct cgroup * in an xarray, xa_erase directly in the cgroup_rmdir kprobe,
+ * and **no kfree**: every pids_priv leaked forever. Worse, after the
+ * cgroup was freed the pointer could be reused by a new one, so a new container would inherit the previous
+ * container's pids limit.
  *
- * 现在：建条目时用 percpu_ref_get(&cgrp->self.refcnt) 抓住 cgroup（等价
- * 内核 cgroup_get()），条目存活期间该地址不会被复用；kprobe 只置 dead，
- * 由 reaper 工作队列摘条目、drop 引用并按 RCU 安全释放。
+ * Now: creating an entry pins the cgroup with percpu_ref_get(&cgrp->self.refcnt) (equivalent to
+ * cgroup_get()), so the address is not reused while the entry lives; the kprobe only sets dead,
+ * and a reaper workqueue removes the entry, drops the reference and frees it RCU-safely.
  */
 static DEFINE_MUTEX(pids_lock);
 
@@ -88,7 +88,7 @@ static void pids_cgroup_put(struct cgroup *cgrp)
 		percpu_ref_put(&cgrp->self.refcnt);
 }
 
-/* 索引已摘除；可睡眠上下文调用 */
+/* index already removed; call in sleepable context */
 static void pids_free_entry(unsigned long idx, struct pids_priv *p)
 {
 	pids_cgroup_put((struct cgroup *)idx);
@@ -96,7 +96,7 @@ static void pids_free_entry(unsigned long idx, struct pids_priv *p)
 	kfree(p);
 }
 
-/* 读方进入 rcu_read_lock() 后可安全解引用 */
+/* readers may dereference safely after rcu_read_lock() */
 static struct pids_priv *pids_find(struct cgroup *cgrp)
 {
 	return xa_load(&pids_xa, (unsigned long)cgrp);
@@ -104,13 +104,13 @@ static struct pids_priv *pids_find(struct cgroup *cgrp)
 
 #define pids_next_ancestor(c)	((c)->self.parent ? (c)->self.parent->cgroup : NULL)
 
-/* 层级检查：沿祖先链，任何一个祖先超限就 -EAGAIN */
+/* hierarchy check: walk up the ancestors; -EAGAIN if any is over its limit */
 static int pids_check(struct cgroup *cgrp)
 {
 	struct cgroup *c;
 	int ret = 0;
 
-	/* pids_find() 的契约：读方必须在 RCU 读区内（条目按 RCU 释放） */
+	/* Contract of pids_find(): the reader must be in an RCU read section (entries are freed by RCU) */
 	rcu_read_lock();
 	for (c = cgrp; c; c = pids_next_ancestor(c)) {
 		struct pids_priv *p = pids_find(c);
@@ -130,7 +130,7 @@ static int pids_check(struct cgroup *cgrp)
 	return ret;
 }
 
-/* 层级记账：+1 或 -1，沿祖先链累加 */
+/* hierarchical accounting: +1 or -1, summed along the ancestors */
 static void pids_charge(struct cgroup *cgrp, int add)
 {
 	struct cgroup *c;
@@ -151,11 +151,11 @@ static void pids_charge(struct cgroup *cgrp, int add)
 	rcu_read_unlock();
 }
 
-/* ------------------------------------------------------------ 布局校验 ---
+/* ------------------------------------------------------------ layout check ---
  *
- * struct css_set 以 subsys[CGROUP_SUBSYS_COUNT] 开头，dfl_cgrp 的偏移取决于
- * 运行内核编译了多少个控制器。运行时从 cgroup_subsys[] 数出实际个数，换算
- * 偏移后双重校验。校验失败就不装 fork/exit 探针，只留显示层和文件层。
+ * struct css_set starts with subsys[CGROUP_SUBSYS_COUNT]; the offset of dfl_cgrp depends on
+ * how many controllers the running kernel built. Count them from cgroup_subsys[] at runtime, convert to
+ * an offset and double check. If it fails, no fork/exit probes; only the display and file layers stay.
  */
 
 static unsigned long ctl_css_dfl_cgrp_off;
@@ -172,9 +172,9 @@ static void ctl_layout_init(void)
 	int ret;
 
 	/*
-	 * 布局探测（解析锚点 → 数控制器 → 修正偏移 → 两重校验）搬到
-	 * common.c，和 droid_lkm_cpu 共用一份。原先两个模块各写一遍，
-	 * 而且校验强度已经漂移（cpu 少了 init_task.cgroups 那一重）。
+	 * The layout probe (resolve anchors -> count controllers -> correct offsets -> two checks) moved to
+	 * common.c, shared with droid_lkm_cpu. The two modules used to each write their own
+	 * and check strength had drifted (cpu lacked the init_task.cgroups check).
 	 */
 	ret = ctl_layout_probe(&lay, "droid_lkm_pids");
 	if (ret) {
@@ -214,7 +214,7 @@ static struct cgroup *ctl_task_dfl_cgrp(struct task_struct *tsk)
 	return ctl_css_dfl_cgrp((struct css_set *)v);
 }
 
-/* ------------------------------------------------------------ 诊断计数 --- */
+/* ------------------------------------------------------------ diagnostic counters --- */
 
 static atomic_t ctl_n_subtree;
 static atomic_t ctl_n_strip;
@@ -224,7 +224,7 @@ static atomic_t ctl_n_charged;
 static atomic_t ctl_n_refused;
 static atomic_t ctl_n_rmdir;
 
-/* -------------------------------------------------- B3 subtree 翻译 --- */
+/* -------------------------------------------------- B3 subtree translation --- */
 
 static const char *const ctl_strip_names[] = { "pids", "cpu" };
 
@@ -239,7 +239,7 @@ static void ctl_blank_name(char *buf, size_t nbytes, const char *name)
 
 		if (memcmp(buf + i, name, nlen) != 0)
 			continue;
-		/* token 边界：cpuset 不能被削成 set */
+		/* token boundary: cpuset must not be cut down to set */
 		if (end < nbytes && buf[end] != ' ' && buf[end] != '\n' &&
 		    buf[end] != '\t')
 			continue;
@@ -252,19 +252,19 @@ static void ctl_blank_name(char *buf, size_t nbytes, const char *name)
 }
 
 /*
- * 重写目标 buffer。不能用 per-CPU buffer：
- *   preempt_enable() 后函数体(strstrip/strsep)执行时进程可能已迁移到别的
- *   CPU，per-CPU 槽位被同函数的新调用覆盖，strsep 读不到 NUL 就越界，
- *   FORTIFY 报 count=SIZE_MAX 然后 SIGABRT。
- * 改成全局 buffer：cgroup.subtree_control 的写路径全程持 cgroup_mutex，
- * 天然串行，不存在并发覆盖。
+ * Rewrite target buffer. A per-CPU buffer cannot be used:
+ *   after preempt_enable() the function body (strstrip/strsep) may run after the process migrated to another
+ *   CPU, the per-CPU slot gets overwritten by a new call, strsep finds no NUL and overruns,
+ *   FORTIFY reports count=SIZE_MAX and then SIGABRT.
+ * Use a global buffer: the cgroup.subtree_control write path holds cgroup_mutex throughout,
+ * so it is naturally serialised with no concurrent overwrite.
  */
 static char ctl_rw_buf[32];
 
 /*
- * 两张观测表（rewritten / mem_seen）的锁。kprobe pre-handler 可能在多个 CPU
- * 上并发进入（它跑在被钩函数拿 cgroup_mutex 之前），表访问必须串行。
- * spin_lock_irqsave 在原子上下文合法，不会睡眠。
+ * Lock of the two observation tables (rewritten / mem_seen). The kprobe pre-handler may run on several CPUs
+ * at once (it runs before the hooked function takes cgroup_mutex), so table access must be serialised.
+ * spin_lock_irqsave is legal in atomic context and does not sleep.
  */
 static DEFINE_SPINLOCK(ctl_obs_lock);
 
@@ -327,28 +327,28 @@ static void ctl_forget_rewritten(unsigned long cgrp)
 }
 
 /*
- * memory 启用状态的观测表。
+ * Observation table of memory enablement.
  *
- * 为什么不能查 kernfs：本文件是 kprobe pre-handler，原子上下文（关抢占、
- * 关中断），任何可能睡眠的调用都不允许。老实现用
- * kernfs_find_and_get(of->kn->parent, "memory.current") 判断 memory 是否
- * 已启用，而 kernfs_find_and_get_ns() 会 down_read(&kernfs_rwsem) ——
- * 一旦有竞争就 schedule。实测（PHZ110 / Anland 5.x）就是这条路径：
+ * Why kernfs cannot be queried: this is a kprobe pre-handler in atomic context (preemption and
+ * interrupts off), where nothing that may sleep is allowed. The old code used
+ * kernfs_find_and_get(of->kn->parent, "memory.current") to tell whether memory was
+ * enabled, and kernfs_find_and_get_ns() does down_read(&kernfs_rwsem),
+ * which schedules under contention. Measured (PHZ110 / Anland 5.x) on exactly this path:
  *
  *   BUG: scheduling while atomic: systemd/29572
  *   __schedule -> schedule_preempt_disabled -> down_read
  *   -> kernfs_find_and_get_ns -> ctl_subtree_pre [droid_lkm_pids]
  *
- * 之后 preempt 计数被破坏，连锁出 del_timer_sync / GIC warning 和看门狗
- * 重启。kprobe 处理器不是"偶尔不能睡"，是绝不能睡。
+ * after which the preempt count was corrupted, cascading into del_timer_sync / GIC warnings and a watchdog
+ * reboot. A kprobe handler is not "sometimes unable to sleep"; it must never sleep.
  *
- * 改为只信自己的观测：所有对 cgroup.subtree_control 的写都经过本钩子，
- * 见过 +memory 就把该 cgroup 记下来；后续 +pids 的 rewrite 先查这张表。
- * 表操作只用 spin_lock_irqsave，原子安全，不引入新的睡眠点。
+ * Trust only our own observations: every write to cgroup.subtree_control passes this hook;
+ * when +memory is seen, record the cgroup; a later +pids rewrite consults this table first.
+ * Table operations use only spin_lock_irqsave: atomic safe, no new sleeping point.
  *
- * 盲区：模块加载之前就已启用 memory 的 cgroup 观测不到。那种情况下 +pids
- * 仍会被 rewrite 成 +memory 并拿到 -EFAULT（与加这道检查之前的行为一致），
- * 不会 panic。容器 cgroup 都是开机后创建的，不受这个盲区影响。
+ * Blind spot: cgroups that enabled memory before the module loaded are not seen. Then +pids
+ * is still rewritten to +memory and gets -EFAULT (same behaviour as before this check),
+ * without panic. Container cgroups are created after boot and are unaffected.
  */
 #define CTL_MEM_MAX 16
 static unsigned long ctl_mem_seen[CTL_MEM_MAX];
@@ -409,10 +409,10 @@ static void ctl_forget_memory(unsigned long cgrp)
 }
 
 /*
- * 在写 buffer 里找带 +/- 前缀的 name token。
- * 返回 1=启用, -1=禁用, 0=没提。token 边界规则与 ctl_blank_name 一致，
- * 避免把 "memoryfoo" 之类误判成 memory。裸名字不是合法输入（内核会
- * 自己回 -EINVAL），这里也不认。
+ * Find a name token with a +/- prefix in the write buffer.
+ * Returns 1=enable, -1=disable, 0=not mentioned. Token boundary rules match ctl_blank_name,
+ * so e.g. "memoryfoo" is not taken for memory. A bare name is not valid input (the kernel
+ * returns -EINVAL itself) and is not accepted here either.
  */
 static int ctl_buf_token(const char *buf, size_t nbytes, const char *name)
 {
@@ -460,9 +460,9 @@ static int ctl_subtree_pre(struct kprobe *p, struct pt_regs *regs)
 		cgrp = (unsigned long)of->kn->parent->priv;
 
 	/*
-	 * 记下本次写对 memory 的意图。用户自己写 +memory（不经我们的 rewrite）
-	 * 也走这条路径，所以这是唯一能看到"谁把 memory 打开过"的地方。
-	 * 只做原子标记，不碰 kernfs、不加可能睡眠的锁。
+	 * Record what this write intends for memory. A user writing +memory directly (not via our rewrite)
+	 * takes this path too, so it is the only place that sees who enabled memory.
+	 * Only atomic marking: no kernfs, no lock that might sleep.
 	 */
 	switch (ctl_buf_token(buf, nbytes, "memory")) {
 	case 1:  ctl_note_memory(cgrp);   break;
@@ -492,27 +492,27 @@ static int ctl_subtree_pre(struct kprobe *p, struct pt_regs *regs)
 	if (has_enable)
 		return 0;
 
-	/* 只剩 +pids 这类"我们发明的控制器" */
+	/* only "controllers we invented" such as +pids remain */
 	if (!saw_pids)
 		return 0;
 
-	/* 已被翻译过（= 这个 cgroup 的 memory 已由我们启用）：再 +pids
-	 * 就无事成功。清空 buffer，函数体 strstrip 得空串直接返回 0。 */
+	/* already translated (= we enabled memory for this cgroup): another +pids
+	 * simply succeeds. Empty the buffer; strstrip in the body gets an empty string and returns 0. */
 	if (cgrp && ctl_already_rewritten(cgrp)) {
 		memset(buf, ' ', nbytes);
 		return 0;
 	}
 
-	/* 用户先写过 +memory（不经我们）的 cgroup：memory 已启用，
-	 * 再 rewrite 会重复 enable 得 EFAULT。查自己的观测表；不再走
-	 * kernfs_find_and_get()，那是睡眠调用，这里不能做。 */
+	/* cgroup where the user wrote +memory first (not through us): memory is already enabled,
+	 * rewriting would enable twice and get EFAULT. Consult our own table; no
+	 * kernfs_find_and_get(), which sleeps and is not allowed here. */
 	if (cgrp && ctl_memory_seen(cgrp)) {
 		memset(buf, ' ', nbytes);
 		ctl_note_rewritten(cgrp);
 		return 0;
 	}
 
-	/* 全局 buffer：写路径由 cgroup_mutex 串行，无需 per-CPU */
+	/* global buffer: the write path is serialised by cgroup_mutex, no per-CPU needed */
 	memcpy(ctl_rw_buf, "+memory", 8);
 	regs->regs[1] = (unsigned long)ctl_rw_buf;
 	regs->regs[2] = 7;
@@ -523,7 +523,7 @@ static int ctl_subtree_pre(struct kprobe *p, struct pt_regs *regs)
 	return 0;
 }
 
-/* ---------------------------------------------------- B2 fork 拦截 --- */
+/* ---------------------------------------------------- B2 fork interception --- */
 
 static struct kprobe ctl_can_fork_probe;
 static struct hk_inline ctl_can_fork_inline;
@@ -536,17 +536,17 @@ static struct hk_inline ctl_exit_inline;
 static bool ctl_exit_inline_live;
 
 /*
- * inline 路由的 wrapper，只在**签名已确认**的版本编译。
+ * Wrapper of the inline route, compiled only for versions with a **confirmed signature**.
  *
- * kprobe 的 pre_handler 只从 regs 取参数，天然跨版本；inline wrapper 必须
- * 逐字匹配原函数签名，签名一变就是错的参数。6.1 的 cgroup_can_fork 是
- * (child, kargs)，这里按它写；其它版本一律走 kprobe（见 ctl_route 说明）。
+ * A kprobe pre_handler reads arguments from regs only and is naturally cross-version; an inline wrapper must
+ * match the original signature exactly, or the arguments are wrong. On 6.1 cgroup_can_fork is
+ * (child, kargs), written accordingly here; other versions always use kprobe (see ctl_route).
  */
-/* 6.1 全系（含 6.1.138 这类 patchlevel 非 0 的 GKI）：
- * 必须用区间判断，写成 == KERNEL_VERSION(6,1,0) 在 6.1.138 上是**假**
- * （LINUX_VERSION_CODE 含 patchlevel），wrapper 会静默不编译、静默退回
- * kprobe —— 编译照样通过，只有看符号才发现的。
- * 签名（find_x7_kernel/kernel/cgroup/cgroup.c）：
+/* All of 6.1 (including GKIs with a non-zero patchlevel such as 6.1.138):
+ * must use a range check; == KERNEL_VERSION(6,1,0) is **false** on 6.1.138
+ * (LINUX_VERSION_CODE includes the patchlevel), so the wrapper silently would not compile and fall back to
+ * kprobe: it still builds, only the symbols reveal it.
+ * Signature (find_x7_kernel/kernel/cgroup/cgroup.c):
  *   int cgroup_can_fork(struct task_struct *, struct kernel_clone_args *)
  *   void cgroup_post_fork(struct task_struct *, struct kernel_clone_args *)
  *   void cgroup_exit(struct task_struct *)
@@ -569,8 +569,8 @@ __nocfi noinline int ctl_can_fork_wrap(struct task_struct *child,
 
 	atomic_inc(&ctl_n_fork);
 	if (ctl_layout_ok) {
-		/* 与 pre_handler 同：entry 时 child->cgroups 还没填，
-		 * current 的 cgroup 就是 child 将继承的那个 */
+		/* as in pre_handler: child->cgroups is not filled at entry,
+		 * current's cgroup is the one the child will inherit */
 		cgrp = ctl_task_dfl_cgrp(current);
 		if (cgrp) {
 			atomic_inc(&ctl_n_charged);
@@ -583,7 +583,7 @@ __nocfi noinline int ctl_can_fork_wrap(struct task_struct *child,
 	return ctl_can_fork_orig(child, kargs);
 }
 
-/* post_fork：记账 +1。pre_handler 在入口记账，wrapper 也先记账再调原函数 */
+/* post_fork: count +1. pre_handler counts at entry; the wrapper also counts before calling the original */
 __nocfi noinline void ctl_post_fork_wrap(struct task_struct *child,
 						struct kernel_clone_args *kargs)
 {
@@ -599,7 +599,7 @@ __nocfi noinline void ctl_post_fork_wrap(struct task_struct *child,
 	ctl_post_fork_orig(child, kargs);
 }
 
-/* exit：记账 -1，同样在调原函数之前 */
+/* exit: count -1, also before calling the original */
 __nocfi noinline void ctl_exit_wrap(struct task_struct *tsk)
 {
 	struct cgroup *cgrp;
@@ -622,8 +622,8 @@ static int ctl_can_fork_pre(struct kprobe *p, struct pt_regs *regs)
 	if (!ctl_layout_ok)
 		return 0;
 
-	/* 6.1 的 cgroup_can_fork(child, kargs)：entry 时 kargs->cset 还没填好，
-	 * 但 current 就是 fork 者，其 cgroup 就是 child 将继承的 cgroup */
+	/* 6.1 cgroup_can_fork(child, kargs): kargs->cset is not filled at entry,
+	 * but current is the forker and its cgroup is what the child inherits */
 	cgrp = ctl_task_dfl_cgrp(current);
 	if (!cgrp)
 		return 0;
@@ -631,10 +631,10 @@ static int ctl_can_fork_pre(struct kprobe *p, struct pt_regs *regs)
 	if (!pids_check(cgrp))
 		return 0;
 
-	/* 超限：写 -EAGAIN 到 x0，pc 跳到 lr，函数体不执行 */
+	/* over the limit: write -EAGAIN to x0, jump pc to lr, body not executed */
 	atomic_inc(&ctl_n_refused);
 	regs->regs[0] = (unsigned long)(-EAGAIN);
-	regs->pc = regs->regs[30];	/* arm64: hk_regs_return 等价物 */
+	regs->pc = regs->regs[30];	/* arm64: equivalent of hk_regs_return */
 	return 1;
 }
 
@@ -650,8 +650,8 @@ static int ctl_fork_pre(struct kprobe *p, struct pt_regs *regs)
 	if (!ctl_layout_ok || !kargs)
 		return 0;
 
-	/* 6.12 注释同款：entry 时 child->cgroups 还没赋值，kargs->cset 是
-	 * cgroup_can_fork() 内部已填好的值 */
+	/* as in the 6.12 comment: child->cgroups is not assigned at entry; kargs->cset is
+	 * the value already filled in by cgroup_can_fork() */
 	if (!ctl_read_ptr((unsigned long)kargs + ctl_kargs_cset_off, &v))
 		return 0;
 
@@ -691,9 +691,9 @@ static int ctl_rmdir_pre(struct kprobe *p, struct pt_regs *regs)
 		return 0;
 
 	/*
-	 * [安全] 只置标记。kprobe 上下文里不能 xa_erase/kfree：
-	 * erase 会让并发读方拿到的 p 立刻失效，而原实现连 kfree 都没有，
-	 * 每条记录直接泄漏。真正的摘除/释放交给 pids_reap_work。
+	 * [Safety] only set the flag. No xa_erase/kfree in kprobe context:
+	 * erase would invalidate p held by concurrent readers, and the old code did not even kfree,
+	 * leaking every record. Real removal/freeing is left to pids_reap_work.
 	 */
 	rcu_read_lock();
 	{
@@ -705,9 +705,9 @@ static int ctl_rmdir_pre(struct kprobe *p, struct pt_regs *regs)
 	rcu_read_unlock();
 
 	/*
-	 * 观测表按 cgroup 指针索引，被删的 cgroup 必须清掉：不清的话指针
-	 * 被复用后会假命中（新 cgroup 被当成"memory 已启用"，+pids 被静默
-	 * 清空、限额不生效）。这里只动整数下标，原子安全。
+	 * The observation tables are keyed by cgroup pointer, so deleted cgroups must be cleared: otherwise a
+	 * reused pointer gives a false hit (a new cgroup taken as "memory enabled", +pids silently
+	 * cleared, limit not applied). Only integer indices are touched here: atomic safe.
 	 */
 	if (v) {
 		ctl_forget_rewritten(v);
@@ -716,12 +716,12 @@ static int ctl_rmdir_pre(struct kprobe *p, struct pt_regs *regs)
 	return 0;
 }
 
-/* ------------------------------------------------ dead 条目回收队列 --- */
+/* ------------------------------------------------ dead entry reclaim queue --- */
 
 /*
- * cgroup_rmdir 探针只置 dead 标记；这里周期性把标记过的条目摘掉，
- * drop cgroup 引用并按 RCU 安全释放。用工作队列而不是在 kprobe 里做，
- * 是因为 synchronize_rcu() 会睡眠。
+ * The cgroup_rmdir probe only sets dead; here marked entries are periodically removed,
+ * the cgroup reference dropped and memory freed RCU-safely. A workqueue rather than the kprobe
+ * because synchronize_rcu() sleeps.
  */
 static struct delayed_work pids_reap_work;
 static bool pids_reap_live;
@@ -739,12 +739,12 @@ static void pids_reap_fn(struct work_struct *w)
 			continue;
 		mutex_lock(&pids_lock);
 		/*
-		 * 锁外的 dead 快检只是筛子，不能据此直接摘除：读到 1 到拿
-		 * 锁之间，条目状态可能被改动——复用方（pids_max_write 全程
-		 * 持 pids_lock）会把同一个条目的 dead 复位，另一条路径也可能
-		 * 先摘掉它。所以拿锁后必须重验"idx 上仍是这个 p、且 dead 仍
-		 * 为 1"才动手。与 droid_lkm_cpu 的 tick 回收（cpu_mod.c
-		 * 拿锁后 xa_load(...)==p 才 erase）同一写法。
+		 * The unlocked dead check is only a filter and not grounds for removal: between reading 1 and taking
+		 * the lock the entry may change: a reuser (pids_max_write holds
+		 * pids_lock throughout) resets dead on the same entry, or another path
+		 * removes it first. So re-check under the lock that idx still holds this p and dead is still
+		 * 1. Same pattern as the tick reclaim of droid_lkm_cpu (cpu_mod.c
+		 * erases only if xa_load(...)==p under the lock).
 		 */
 		if (xa_load(&pids_xa, idx) != p ||
 		    !atomic_read(&p->dead)) {
@@ -766,7 +766,7 @@ static void pids_start_reaper(void)
 	schedule_delayed_work(&pids_reap_work, msecs_to_jiffies(PIDS_REAP_MS));
 }
 
-/* ------------------------------------------------------- B1 文件层 --- */
+/* ------------------------------------------------------- B1 file layer --- */
 
 static u64 pids_max_read_u64(struct cgroup_subsys_state *css,
 			     struct cftype *cft)
@@ -825,8 +825,8 @@ static ssize_t pids_max_write(struct kernfs_open_file *of, char *buf,
 		}
 		atomic64_set(&p->limit, 0);
 		atomic_set(&p->dead, 0);
-		/* 抓住 cgroup：条目存活期间地址不会被复用，避免新容器
-		 * 继承上个容器的限制 */
+		/* pin the cgroup: the address is not reused while the entry lives, so a new container
+		 * does not inherit the previous container's limit */
 		pids_cgroup_get(cgrp);
 		{
 			struct pids_priv *old =
@@ -901,12 +901,12 @@ static struct cftype pids_max_files[] = {
 	{},
 };
 
-/* ------------------------------------------------- 显示层（kretprobe）--- */
+/* ------------------------------------------------- display layer (kretprobe) --- */
 
 static struct kretprobe ctl_ctrl_show_krp;
 static struct kretprobe ctl_cgroupstats_krp;
 
-/* cgroup_controllers_show 返回后追加 "pids " */
+/* append "pids " after cgroup_controllers_show returns */
 static int ctl_ctrl_show_ret(struct kretprobe_instance *ri,
 			     struct pt_regs *regs)
 {
@@ -917,8 +917,8 @@ static int ctl_ctrl_show_ret(struct kretprobe_instance *ri,
 	m = (struct seq_file *)mv;
 	if (!m)
 		return 0;
-	/* 追加两个控制器名：pids（本模块）和 cpu（cpu 模块需要，
-	 * Droidspaces 读 cgroup.controllers 判断 v2 路径） */
+	/* append two controller names: pids (this module) and cpu (needed by the cpu module;
+	 * Droidspaces reads cgroup.controllers to detect the v2 path) */
 	seq_puts(m, "pids cpu\n");
 	return 0;
 }
@@ -932,7 +932,7 @@ static int ctl_ctrl_show_entry(struct kretprobe_instance *ri,
 	return 0;
 }
 
-/* proc_cgroupstats_show 返回后追加一行 */
+/* append one line after proc_cgroupstats_show returns */
 static int ctl_cgroupstats_ret(struct kretprobe_instance *ri,
 			       struct pt_regs *regs)
 {
@@ -967,14 +967,14 @@ static bool ctl_live_exit;
 static bool ctl_live_rmdir;
 static bool ctl_live_files;
 /*
- * [5.10] cgroup_rm_cftypes 在 5.10 里存在但**没有导出**（EXPORT_SYMBOL_GPL
- * 是 6.1 才加的）。直接链接会让 insmod 报
+ * [5.10] cgroup_rm_cftypes exists in 5.10 but is **not exported** (EXPORT_SYMBOL_GPL
+ * came in 6.1). Linking directly makes insmod report
  *   Unknown symbol cgroup_rm_cftypes
- * 整个模块装不上。改成运行时解析；解析不到时**不安装** CFTYPE，否则卸载
- * 时摘不掉，cgroup 子系统会留着指向已卸载模块的悬空指针（UAF）。
+ * and the whole module fails to load. Resolve at runtime; if unresolved **do not install** the CFTYPE, or it cannot be
+ * removed on unload and the cgroup subsystem keeps a dangling pointer into the unloaded module (UAF).
  */
 static int (*p_cgroup_rm_cftypes)(struct cftype *cfts);
-/* [TRIM] 6.12 等厂商内核未导出；未解析时不安装 cftype */
+/* [TRIM] not exported by some vendor kernels such as 6.12; no cftype if unresolved */
 static int (*p_cgroup_add_dfl_cftypes)(struct cgroup_subsys *ss,
 					struct cftype *cfts);
 static bool ctl_live_display;
@@ -1002,11 +1002,11 @@ static void ctl_unprobe(struct kprobe *h, bool live)
 }
 
 /*
- * cgroup_can_fork 的安装：每次 fork 都命中，是唯一的热路径，所以优先 inline。
+ * Installing cgroup_can_fork: hit on every fork, the only hot path, so inline is preferred.
  *
- * route=0(auto)：inline 装不上就退回 kprobe
- * route=1       ：只用 inline，装不上就放弃（该 KMI 上限额不生效）
- * route=2       ：只用 kprobe（改动前行为）
+ * route=0 (auto): fall back to kprobe if inline cannot be installed
+ * route=1       : inline only, give up otherwise (limit not applied on that KMI)
+ * route=2       : kprobe only (the previous behaviour)
  */
 static void ctl_install_can_fork(void)
 {
@@ -1083,14 +1083,14 @@ static void ctl_install_exit(void)
 		      &ctl_live_exit);
 }
 
-/* ------------------------------------------------ hk 引擎（inline 路由）---
+/* ------------------------------------------------ hk engine (inline route) ---
  *
- * 引擎的 resolve 回调直接用 KallRecon —— 它已经能查任意符号。write 传 NULL，
- * 走内核自己的 aarch64_insn_patch_text（hk_write_kernel）：MTK 上模块自造的
- * fixmap 直写会 fault，内核原语不会（zram_list 已实机证明这条路径可用）。
+ * The engine's resolve callback uses KallRecon directly, which can already find any symbol. write is NULL,
+ * using the kernel's own aarch64_insn_patch_text (hk_write_kernel): on MTK a module-made
+ * fixmap write faults, the kernel primitive does not (zram_list proved this path on real hardware).
  *
- * 只有 pids 链入引擎：inline 路由只给 cgroup_can_fork（pids 的执行层），
- * cpu 那边只有 cgroup_rmdir 一个冷路径探针，不背这几百 KB。
+ * Only pids links the engine: the inline route serves only cgroup_can_fork (pids enforcement);
+ * cpu has just one cold-path probe on cgroup_rmdir and does not carry those hundreds of KB.
  */
 unsigned int ctl_route = 0;
 module_param_named(route, ctl_route, uint, 0444);
@@ -1100,8 +1100,8 @@ MODULE_PARM_DESC(ctl_route,
 int ctl_hk_init(void)
 {
 	/*
-	 * resolve = NULL：hk 自己的 kallsyms 遍历 + 一次性 kprobe 足够，
-	 * 不再挂消费者回调（那是 KallRecon 时代的入口）。
+	 * resolve = NULL: hk's own kallsyms walk + one-shot kprobe are enough,
+	 * no consumer callback any more (that was the entry point of the KallRecon era).
 	 */
 	static const struct hk_cfg cfg = {
 		.resolve = NULL,
@@ -1121,7 +1121,7 @@ int ctl_hk_init(void)
 void ctl_hk_exit(void)
 {
 	hk_exit();
-	/* 钩子没能收回时挡在 rmmod 前，绝不带着活跃跳板卸载 */
+	/* block rmmod if a hook could not be removed; never unload with a live trampoline */
 	hk_exit_block();
 }
 
@@ -1134,11 +1134,11 @@ static int __init __nocfi droid_lkm_pids_init(void)
 	unsigned long mem_ss_addr;
 	int ret;
 
-	/* hk 引擎：给 can_fork 提供 inline 路由。失败不致命 —— 路由会退回
-	 * kprobe，限额功能照旧（只是每次 fork 多陷一次异常）。 */
+	/* hk engine: provides the inline route for can_fork. Failure is not fatal: the route falls back to
+	 * kprobe and limits work as before (just one more exception per fork). */
 	ctl_hk_init();
 
-	/* memory 控制器：pids.max 挂在它上面 */
+	/* memory controller: pids.max hangs off it */
 	mem_ss_addr = hk_resolve_data("memory_cgrp_subsys");
 	if (!mem_ss_addr) {
 		pids_err("memory_cgrp_subsys not found\n");
@@ -1147,22 +1147,22 @@ static int __init __nocfi droid_lkm_pids_init(void)
 	memory_ss = (struct cgroup_subsys *)mem_ss_addr;
 
 	/*
-	 * 5.10 里 cgroup_rm_cftypes 存在但没导出（6.1 才加 EXPORT_SYMBOL_GPL）。
-	 * 解析不到就不安装 cftype，见声明处的注释。
+	 * cgroup_rm_cftypes exists in 5.10 but is not exported (EXPORT_SYMBOL_GPL came in 6.1).
+	 * If unresolved no cftype is installed; see the comment at the declaration.
 	 */
 	p_cgroup_rm_cftypes = (void *)hk_resolve("cgroup_rm_cftypes");
 	p_cgroup_add_dfl_cftypes = (void *)hk_resolve("cgroup_add_dfl_cftypes");
 
 	ctl_layout_init();
 
-	/* dead 条目的回收队列（cgroup_rmdir 探针只置标记） */
+	/* reclaim queue of dead entries (the cgroup_rmdir probe only flags them) */
 	pids_start_reaper();
 
-	/* B3：subtree_control 翻译，最先装 */
+	/* B3: subtree_control translation, installed first */
 	ctl_probe_one(&ctl_subtree_probe, "cgroup_subtree_control_write",
 		      ctl_subtree_pre, &ctl_live_subtree);
 
-	/* B2：fork 拦截，只在布局校验通过时装 */
+	/* B2: fork interception, only when the layout check passed */
 	if (ctl_layout_ok) {
 		ctl_install_can_fork();
 		ctl_install_post_fork();
@@ -1174,7 +1174,7 @@ static int __init __nocfi droid_lkm_pids_init(void)
 			  "limits will not be enforced\n");
 	}
 
-	/* B1：pids.max 文件 */
+	/* B1: pids.max file */
 	if (!p_cgroup_rm_cftypes || !p_cgroup_add_dfl_cftypes) {
 		pids_warn("cgroup_rm_cftypes/cgroup_add_dfl_cftypes unresolved; skipping cftypes\n"
 			  "  (installing them without a working rm would leave a dangling cftype on unload)\n");
@@ -1186,7 +1186,7 @@ static int __init __nocfi droid_lkm_pids_init(void)
 			ctl_live_files = true;
 	}
 
-	/* 显示层 */
+	/* display layer */
 	memset(&ctl_ctrl_show_krp, 0, sizeof(ctl_ctrl_show_krp));
 	ctl_ctrl_show_krp.kp.symbol_name = "cgroup_controllers_show";
 	ctl_ctrl_show_krp.entry_handler = ctl_ctrl_show_entry;
@@ -1257,7 +1257,7 @@ static void __exit __nocfi droid_lkm_pids_exit(void)
 	ctl_unprobe(&ctl_can_fork_probe, ctl_live_can_fork);
 	ctl_unprobe(&ctl_subtree_probe, ctl_live_subtree);
 
-	/* 逐个摘除并释放：必须 drop 持有的 cgroup 引用 */
+	/* remove and free one by one: the held cgroup reference must be dropped */
 	{
 		struct pids_priv *victim;
 
@@ -1271,7 +1271,7 @@ static void __exit __nocfi droid_lkm_pids_exit(void)
 	}
 	xa_destroy(&pids_xa);
 #ifndef DROID_COMPONENT_BUILD
-	/* droidspaces_core 由入口在所有组件回收完之后统一 teardown。 */
+	/* droidspaces_core tears down from the entry after all components are released. */
 	ctl_hk_exit();
 #endif
 	pids_info("unloaded\n");

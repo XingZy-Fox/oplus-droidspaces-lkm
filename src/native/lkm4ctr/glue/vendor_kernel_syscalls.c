@@ -1,4 +1,3 @@
-// Public Domain since creation (AI-generated; no copyright subsists; not CC0).
 /*
  * vendor_kernel_syscalls.c - syscall hook handlers for vendor_kernel.
  * This is NEW code (not vendored from kernel-common).
@@ -592,9 +591,9 @@ void vns_native___put_user_ns(struct user_namespace *ns)
 }
 
 /*
- * [MNT-USERNS] mount_capable() 补正。
+ * [MNT-USERNS] mount_capable() correction.
  *
- * 真实内核 fs/super.c：
+ * Real kernel fs/super.c:
  *
  *   bool mount_capable(struct fs_context *fc)
  *   {
@@ -603,20 +602,20 @@ void vns_native___put_user_ns(struct user_namespace *ns)
  *       return ns_capable(fc->user_ns, CAP_SYS_ADMIN);
  *   }
  *
- * 而 alloc_fs_context()（fs/fs_context.c）里的
+ * while in alloc_fs_context() (fs/fs_context.c)
  *
  *   fc->user_ns = get_user_ns(fc->cred->user_ns);
  *
- * 在 CONFIG_USER_NS=n 下被编成 "= &init_user_ns"（get_user_ns() 的
- * 该配置分支直接忽略参数），于是 fc->user_ns 永远是 init。tmpfs / proc /
- * ramfs 都带 FS_USERNS_MOUNT，于是走到 ns_capable(init, CAP_SYS_ADMIN)，
- * 而调用方的 cred 处在子 user namespace（level 1），cap_capable()
- * 直接返回 -EPERM —— 表现为 userns 内 tmpfs/proc 挂载失败，而 bind
- * mount（不新建 superblock，不经过 mount_capable）在同一环境里成功。
+ * is compiled to "= &init_user_ns" under CONFIG_USER_NS=n (that branch of get_user_ns()
+ * ignores its argument), so fc->user_ns is always init. tmpfs / proc /
+ * ramfs all have FS_USERNS_MOUNT and reach ns_capable(init, CAP_SYS_ADMIN),
+ * while the caller's cred is in a child user namespace (level 1): cap_capable()
+ * returns -EPERM, seen as tmpfs/proc mounts failing inside a userns while bind
+ * mounts (no new superblock, no mount_capable) succeed in the same environment.
  *
- * 这里只在"内核自己算错"的那一种情况下补正：fc->user_ns 仍是 init，
- * 但当前 cred 已经在子 userns 里。符合该条件时按调用方真实 userns
- * 重新判定一次 capability；其他情况一律用内核原本的结论，不改行为。
+ * Correct only the one case the kernel computes wrongly: fc->user_ns is still init
+ * but the current cred is already in a child userns. Then re-check the capability against the caller's
+ * real userns; in all other cases keep the kernel's verdict.
  */
 static bool (*real_mount_capable)(struct fs_context *fc);
 
@@ -632,20 +631,20 @@ static bool vendor_kernel_hook_mount_capable(struct fs_context *fc)
 		return true;
 
 	/*
-	 * [SECURITY] 只补正"内核本来就会走 ns_capable()"的那一类文件系统。
+	 * [SECURITY] correct only filesystems for which the kernel would have taken ns_capable().
 	 *
-	 * 真实 mount_capable() 分两种情况：
+	 * The real mount_capable() has two cases:
 	 *
-	 *   带 FS_USERNS_MOUNT  -> ns_capable(fc->user_ns, CAP_SYS_ADMIN)
-	 *   不带 FS_USERNS_MOUNT -> capable(CAP_SYS_ADMIN)   // 全局检查
+	 *   with FS_USERNS_MOUNT    -> ns_capable(fc->user_ns, CAP_SYS_ADMIN)
+	 *   without FS_USERNS_MOUNT -> capable(CAP_SYS_ADMIN)   // global check
 	 *
-	 * 前一种才是 CONFIG_USER_NS=n 把 fc->user_ns 钉死成 init 导致误判的
-	 * 场景。后一种是内核刻意禁止在 user namespace 里挂载（ext4、块设备
-	 * 文件系统等），绝不能改判成 ns_capable(cur) —— 那等于让容器内 root
-	 * 拿到挂载任意文件系统的能力，是实打实的提权。
+	 * Only the former is misjudged because CONFIG_USER_NS=n pins fc->user_ns to init.
+	 * The latter is where the kernel deliberately forbids mounting in a user namespace (ext4, block
+	 * filesystems etc.); it must never become ns_capable(cur), which would give container root
+	 * the ability to mount any filesystem: a real privilege escalation.
 	 *
-	 * fc->user_ns 在 CONFIG_USER_NS=n 下恒为 init，无法用它区分这两种
-	 * 情况，所以必须显式检查 FS_USERNS_MOUNT。
+	 * fc->user_ns is always init under CONFIG_USER_NS=n and cannot tell the two apart,
+	 * so FS_USERNS_MOUNT must be checked explicitly.
 	 */
 	if (!fc || !fc->fs_type)
 		return false;
@@ -749,12 +748,12 @@ struct shadow_hook *vendor_kernel_core_hooks[] = {
 };
 
 /*
- * [INLINE] 一个 hook 是否"就绪"。
+ * [INLINE] whether a hook is "ready".
  *
- * 原来这里只看 retprobe_installed：kprobe/ftrace 后端靠那个 retprobe 在重定向
- * 期间持有模块引用。inline 后端不装 retprobe（见 shadow_hijack.c 的
- * NO-RETPROBE 说明），卸载安全由"入口已恢复 + RCU 宽限期"保证，所以两种
- * 任一成立都算就绪。
+ * This used to check only retprobe_installed: the kprobe/ftrace backends rely on that retprobe to hold a module
+ * reference during redirection. The inline backend installs no retprobe (see NO-RETPROBE in
+ * shadow_hijack.c); unload safety comes from "entry restored + RCU grace period", so either
+ * one counts as ready.
  */
 static bool vk_hook_ready(const struct shadow_hook *h)
 {

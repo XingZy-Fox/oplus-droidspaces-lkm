@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * component - 一个模块里的多个可选组件
+ * component - several optional components in one module
  *
- * 见 component.h 的说明。这里是启动/回收与 component_blacklist 参数。
+ * See component.h. This file holds start/release and the component_blacklist parameter.
  */
 #include <linux/errno.h>
 #include <linux/init.h>
@@ -18,7 +18,7 @@ module_param(component_blacklist, charp, 0444);
 MODULE_PARM_DESC(component_blacklist,
 		 "Comma-separated components to skip at load time, e.g. \"pids,cpu\"");
 
-/* 已启动的组件按启动顺序记，卸载时倒着回收。 */
+/* Started components are recorded in start order and released backwards. */
 #define DROID_COMPONENT_MAX 16
 static const struct droid_component *droid_started[DROID_COMPONENT_MAX];
 static int droid_n_started;

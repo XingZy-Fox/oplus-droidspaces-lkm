@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * main.c - devtmpfs 组件的入口。
+ * main.c - entry point of the devtmpfs component.
  *
- * devtmpfs.c 是从 droid_lkm_misc 抽出来的实现, 本身只提供
- * droid_lkm_misc_devtmpfs_init()/_release()/_exit(), 不包含
- * module_init()/module_exit()。独立构建时在这里补上入口；并进
- * droidspaces_core 时作为组件注册（DROID_COMPONENT_BUILD）。
+ * devtmpfs.c is the implementation extracted from droid_lkm_misc. It only provides
+ * droid_lkm_misc_devtmpfs_init()/_release()/_exit() and contains no
+ * module_init()/module_exit(). A standalone build adds the entry point here; when merged
+ * into droidspaces_core it registers as a component (DROID_COMPONENT_BUILD).
  *
- * 关键: hk 层必须已经初始化。合并模块由 core_main.c 统一初始化一次，
- * 这里的 hk_init 会拿到 -EALREADY，视为成功；独立构建时仍由这里初始化。
+ * Important: the hk layer must already be initialised. The merged module does it once in core_main.c,
+ * so hk_init here returns -EALREADY, which counts as success; a standalone build initialises it here.
  *
- * devtmpfs 依赖若干内核未导出的符号 (vfs_kern_mount / register_filesystem /
- * lookup_one_len ...), 全部通过 hk_resolve() 按名字解析。hk 层自己有三条路径:
- * 消费者装的解析器 → 遍历 kallsyms → 对符号下一次一次性 kprobe。
- * 漏掉 hk_init 时 inline hook 的文本改写路径没有初始化。
+ * devtmpfs needs several symbols the kernel does not export (vfs_kern_mount / register_filesystem /
+ * lookup_one_len ...), all resolved by name with hk_resolve(). The hk layer has three paths:
+ * a resolver installed by the consumer, a kallsyms walk, then a one-shot kprobe on the symbol.
+ * Without hk_init, the text patching path for inline hooks is not initialised.
  *
- * 模块参数（沿用原 misc_main.c 的命名, 定义在 devtmpfs.c）:
- *   devtmpfs_probe = 0  正常模式: 注册文件系统 + 启动 kthread + 挂 device hook
- *                  = 1  只 mount/打印/unmount, 用于探测
- *                  = 2  只注册文件系统, 不启动线程和 hook（最安全）
- *   devtmpfs_hook  = 0/1  是否启用 device_add/device_del 内联 hook
+ * Module parameters (names kept from the original misc_main.c, defined in devtmpfs.c):
+ *   devtmpfs_probe = 0  normal: register the filesystem, start the kthread, hook devices
+ *                  = 1  only mount/print/unmount, for probing
+ *                  = 2  only register the filesystem, no thread or hooks (safest)
+ *   devtmpfs_hook  = 0/1  enable the device_add/device_del inline hooks
  *
- * 对 Droidspaces 而言, 只需要 /proc/filesystems 里出现 "devtmpfs",
- * 那是 register_filesystem() 的直接结果。若担心 hook 在版本不匹配的
- * 内核上出问题, 可以 insmod devtmpfs_lkm.ko devtmpfs_probe=2
+ * Droidspaces only needs "devtmpfs" to appear in /proc/filesystems,
+ * which register_filesystem() does directly. If you worry that the hooks may misbehave on a
+ * mismatched kernel, use insmod devtmpfs_lkm.ko devtmpfs_probe=2
  */
 #include <linux/errno.h>
 #include <linux/module.h>
@@ -45,10 +45,10 @@ static int __init devtmpfs_lkm_init(void)
 	pr_info("[devtmpfs_lkm] init\n");
 
 	/*
-	 * 初始化 hk 层（不带解析器）：符号解析走它自己的三条路径
-	 * （消费者回调 → kallsyms 遍历 → 一次性 kprobe），后面
-	 * device_add/device_del 的 inline hook 也需要这一步。
-	 * 合并模块里 core_main.c 已初始化过，-EALREADY 代表已经就绪。
+	 * Initialise the hk layer (without a resolver): symbol lookup uses its own three paths
+	 * (consumer callback, kallsyms walk, one-shot kprobe). The later
+	 * device_add/device_del inline hooks also need this step.
+	 * In the merged module core_main.c has already done it; -EALREADY means ready.
 	 *
 	 * Initialise the hk layer with no resolver: it resolves through its own
 	 * three paths, and the inline hooks below need the init as well.

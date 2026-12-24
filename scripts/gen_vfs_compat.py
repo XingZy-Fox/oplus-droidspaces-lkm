@@ -1,49 +1,49 @@
 #!/usr/bin/env python3
-"""gen_vfs_compat.py - 从 BTF 自动生成符号转发层
+"""gen_vfs_compat.py - generate a symbol forwarding layer from BTF
 
-背景
+Background
 ====
-厂商 GKI 内核会裁掉一部分 EXPORT_SYMBOL，模块静态链接那些函数就装不上。
-已有的手工方案（在 glue/ 里逐个写 extern 指针 + 同名转发函数）能工作，但
+Vendor GKI kernels trim some EXPORT_SYMBOLs, and a module linking those functions statically fails to load.
+The existing manual approach (extern pointer + same-name forwarder per symbol in glue/) works, but
 
-  * 每遇到一个新符号就要手写一份
-  * 手写容易把签名写错（实测踩过：ihold 返回 void 写成了 struct inode *，
-    current_umask 返回 int 写成了 umode_t）
-  * 不同厂商裁的符号不同，手写清单永远追不上
+  * every new symbol needs another hand-written one
+  * signatures are easy to get wrong by hand (happened: void ihold written as struct inode *,
+    int current_umask written as umode_t)
+  * vendors trim different symbols, so a hand-written list never catches up
 
-这个脚本把这件事变成机械操作：给它一份符号名，它从内核 BTF 里取出准确的
-原型，生成转发层源码。
+This script makes it mechanical: given symbol names, it takes the exact prototypes from kernel BTF
+and generates the forwarding layer source.
 
-用法
+Usage
 ====
-    # 从 BTF 生成（推荐：BTF 有完整原型）
+    # Generate from BTF (recommended: BTF has full prototypes)
     python3 gen_vfs_compat.py --btf /sys/kernel/btf/vmlinux \\
         --symbols crypto_register_scomp LZ4_compress_HC \\
         --out glue/gen_vfs_compat.c
 
-    # 从 .ko 的未定义符号自动取（配合白名单过滤）
+    # Take undefined symbols from a .ko automatically (with allowlist filtering)
     python3 gen_vfs_compat.py --btf vmlinux.btf \\
         --from-ko out/mymod.ko --out glue/gen_vfs_compat.c
 
-    # 只列出 BTF 里有/没有的符号，不生成代码
+    # Only list symbols present/absent in BTF, generate no code
     python3 gen_vfs_compat.py --btf vmlinux.btf --symbols foo bar --check
 
-输出
+Output
 ====
-生成的 .c 包含：
-  1. 被引用类型的完整定义（从 BTF 生成，不依赖内核头文件）
-  2. 每个符号一个函数指针
-  3. 每个符号一个同名转发函数（不是 #define —— 宏会改变调用点周围的展开）
-  4. vns_gen_symbols[] 解析表，交给调用方用 kallsyms 填充
+The generated .c contains:
+  1. full definitions of referenced types (from BTF, no kernel headers needed)
+  2. one function pointer per symbol
+  3. One same-name forwarding function per symbol (not #define: macros change expansion around call sites)
+  4. the vns_gen_symbols[] resolution table for the caller to fill using kallsyms
 
-解析表里每项是 {name, &pointer}，调用方遍历它即可。
+Each entry is {name, &pointer}; the caller just iterates over it.
 """
 import argparse
 import struct
 import sys
 
 # ---------------------------------------------------------------------------
-# BTF 常量
+# BTF constants
 # ---------------------------------------------------------------------------
 BTF_KIND_INT = 1
 BTF_KIND_PTR = 2
@@ -65,16 +65,16 @@ BTF_KIND_DECL_TAG = 17
 BTF_KIND_TYPE_TAG = 18
 BTF_KIND_ENUM64 = 19
 
-# 这些类型不能靠前置声明解决，必须给出完整定义（按值传递/返回）
-# 结构体按值传递时也需要完整定义，但 KTF 里这类很少见；先只处理标量
+# These types cannot be forward declared; full definitions are required (passed/returned by value)
+# Structs passed by value also need definitions, but that is rare here; handle scalars only for now
 BUILTIN = {
     0: "void", 1: "void",
-    # 整数由 BTF_KIND_INT 自身描述，不用表
+    # integers are described by BTF_KIND_INT itself, no table needed
 }
 
 
 def _is_scalar(btf, tid):
-    """返回类型是否可以用 (T)0 强转（标量）。结构体/联合体/数组不行。"""
+    """Whether the return type can be cast as (T)0 (scalar). Structs/unions/arrays cannot."""
     seen = 0
     while tid and tid < len(btf.types) and btf.types[tid] and seen < 32:
         t = btf.types[tid]
@@ -178,12 +178,12 @@ class BTF:
             if t and t["kind"] == BTF_KIND_FUNC:
                 self.funcs[t["name"]] = tid
 
-    # -- 类型打印 ----------------------------------------------------------
+    # -- type printing ----------------------------------------------------------
     def tname(self, tid, decl=""):
-        """把 type id 渲染成 C 声明片段，decl 是要声明的变量名。
+        """Render a type id as a C declaration fragment; decl is the variable name to declare.
 
-        返回值形如 "int" / "struct foo *" / "void (*)(int, char *)"。
-        decl 不为空时嵌进去，比如 tname(ptr_to_int, "x") -> "int *x"。
+        Returns something like "int" / "struct foo *" / "void (*)(int, char *)".
+        A non-empty decl is embedded, e.g. tname(ptr_to_int, "x") -> "int *x".
         """
         if tid == 0 or tid >= len(self.types) or self.types[tid] is None:
             return f"void {decl}".strip()
@@ -205,8 +205,8 @@ class BTF:
         if k == BTF_KIND_RESTRICT:
             return self.tname(t["type"], decl)
         if k == BTF_KIND_TYPE_TAG:
-            # BTF 的 type tag 是 __user / __iomem 这类注解，不改 ABI，
-            # 也不改 C 声明 —— 直接穿透到内层类型。
+            # BTF type tags are annotations like __user / __iomem; they change neither ABI
+            # nor the C declaration: look straight through to the inner type.
             return self.tname(t["type"], decl)
         if k == BTF_KIND_TYPEDEF:
             base = t["name"]
@@ -237,7 +237,7 @@ class BTF:
 
         return f"void /*kind {k}*/ {decl}".strip()
 
-    # -- 收集引用到的类型，决定要不要前置声明 -------------------------------
+    # -- collect referenced types to decide on forward declarations ------------------
     def referenced_types(self, tid, acc=None):
         if acc is None:
             acc = set()
@@ -266,7 +266,7 @@ class BTF:
         return acc
 
     def func_signature(self, name):
-        """返回 (ret_type_id, [(pname, ptype), ...])，找不到返回 None。"""
+        """Return (ret_type_id, [(pname, ptype), ...]), or None if not found."""
         tid = self.funcs.get(name)
         if not tid:
             return None
@@ -305,7 +305,7 @@ def gen(btf, symbols, header_comment):
     W("#endif")
     W("")
 
-    # 前置声明所有引用到的 struct/union/enum
+    # forward declare every referenced struct/union/enum
     fwd = set()
     sigs = {}
     missing = []
@@ -327,7 +327,7 @@ def gen(btf, symbols, header_comment):
             W(f"{tag} {n};")
         W("")
 
-    # 指针 + 同名转发函数
+    # pointer + same-name forwarding function
     table = []
     needs = set()
     for s in symbols:
@@ -357,7 +357,7 @@ def gen(btf, symbols, header_comment):
             W(f"\t\treturn ({retdecl})0;")
             W(f"\treturn vns_p_{s}({argcall});")
         else:
-            # 结构体/联合体按值返回：不能用 (T)0 强转，用 C99 复合字面量
+            # struct/union returned by value: cannot cast (T)0, use a C99 compound literal
             W(f"\tif (!vns_p_{s})")
             W(f"\t\treturn ({retdecl}){{0}};")
             W(f"\treturn vns_p_{s}({argcall});")
@@ -365,7 +365,7 @@ def gen(btf, symbols, header_comment):
         W("")
         table.append(s)
 
-        # 按值返回或按值传参的 typedef：调用方必须自己提供定义
+        # typedefs returned or passed by value: the caller must provide the definition
         for _tid, what in [(ret, "returns")] + [(pt, "takes") for _, pt in params]:
             if _tid and _tid < len(btf.types) and btf.types[_tid] \
                and btf.types[_tid]["kind"] == BTF_KIND_TYPEDEF:
@@ -382,7 +382,7 @@ def gen(btf, symbols, header_comment):
             W(f"/*   {tyname}: used by {sym} ({what} it by value) */")
         W("")
 
-    # 解析表
+    # resolution table
     W("/* 解析表：调用方用 kallsyms 逐个填 vns_p_* 指针 */")
     W("struct vns_gen_sym {")
     W("\tconst char *name;")
@@ -430,7 +430,7 @@ def main():
         ex = set(args.exclude)
         symbols = [s for s in symbols if s not in ex]
 
-    symbols = list(dict.fromkeys(symbols))  # 去重保序
+    symbols = list(dict.fromkeys(symbols))  # deduplicate, keep order
     if not symbols:
         raise SystemExit("没有符号可处理")
 

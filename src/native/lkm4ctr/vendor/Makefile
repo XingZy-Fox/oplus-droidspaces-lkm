@@ -70,12 +70,12 @@ LKM4CTR_BASE_OBJS := \
 	../glue/vendor_kernel_diag.o \
 	../glue/vendor_kernel_compat.o
 
-# 只有 full 版才链接的部分
+# parts linked only in the full variant
 #
-# 注意：vendor_kernel_overlay.o 必须在 BASE 里，不在这个列表。
-# 它虽然负责「把 vendored overlayfs 挂上去」，但 VNS_NO_OVERLAYFS 时正是它的
-# stub 分支提供 vns_overlay_init/exit/diag_snprintf —— 抽走会让 lite 版报
-# "Unknown symbol vns_overlay_init"（真机实测过）。
+# Note: vendor_kernel_overlay.o must be in BASE, not in this list.
+# It attaches the vendored overlayfs, but with VNS_NO_OVERLAYFS its
+# stub branch provides vns_overlay_init/exit/diag_snprintf; removing it makes the lite build report
+# "Unknown symbol vns_overlay_init" (seen on a real device).
 LKM4CTR_OVL_OBJS := \
 	fs/overlayfs/super.o \
 	fs/overlayfs/namei.o \

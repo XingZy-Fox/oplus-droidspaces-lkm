@@ -2,7 +2,7 @@
 
 mali_nsfix 的技术与依据来源，记录在此以便日后核对结构体漂移与先例。
 
-## 针对的上游代码
+## Upstream code targeted
 
 - ARM Mali DDK `drivers/gpu/arm/midgard/context/mali_kbase_context.c`
   的 `kbase_context_common_init()`（旧版本里叫 `kbase_create_context()`
@@ -17,7 +17,7 @@ mali_nsfix 的技术与依据来源，记录在此以便日后核对结构体漂
 - 构建基线：各 KMI 对应的 DDK 内核树（CI 镜像
   `ghcr.io/ylarod/ddk-min:<kmi>-<ddk_release>`）所带的内核头文件。
 
-## 先例（均未使用「独立 .ko 运行时重定向」这一形态）
+## Prior art (none used the "standalone .ko runtime redirect" form)
 
 - Droidian / Halium 移植笔记（2026-07-28 公开）：
   https://github.com/note10lite-droidian/docs/blob/main/docs/research/porting-notes.md
@@ -37,14 +37,14 @@ mali_nsfix 的技术与依据来源，记录在此以便日后核对结构体漂
   不含 Mali；其 activate= 自测模式、BTF 指纹门禁与 validation.json
   发布证据被本项目借鉴。
 
-## 本模块的落地记录
+## How this module was brought up
 
 - 首次实现：commit 596c5a2（2026-11-16），kprobe find_get_pid。
 - 同日在 OPPO PHZ110 / MT6989 / 6.1.157 容器内实测通过。
 - 0.4.0：加入干跑模式（nshf_activate=0）与状态参数
   （nshf_active / nshf_probe_ok / nshf_driver），供 doctor 输出使用。
 
-## 适配取舍：为什么不做严格的 BTF/notes 指纹门禁
+## Trade-off: why there is no strict BTF/notes fingerprint gate
 
 Shikochin/Droidspaces-LKM 的做法是「一个产物对应一个精确内核版本」，所以可以
 把 `/sys/kernel/btf/vmlinux` 或 `/sys/kernel/notes` 的哈希作为门禁。本项目

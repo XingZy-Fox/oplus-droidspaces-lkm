@@ -59,9 +59,9 @@
 #include <uapi/linux/mount.h>
 #include <linux/stat.h>
 /*
- * linux/mnt_idmapping.h 是 6.3 才引入的; 5.10 / 5.15 上没有这个头文件。
- * compat_61.h 已经为老内核把 &nop_mnt_idmap 映射成 &init_user_ns, 所以这里
- * 直接跳过 include 即可, 不需要那个头里的任何声明。
+ * linux/mnt_idmapping.h only appeared in 6.3; 5.10 / 5.15 do not have it.
+ * compat_61.h already maps &nop_mnt_idmap to &init_user_ns on old kernels, so
+ * simply skip the include; nothing declared in that header is needed.
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
 #include <linux/mnt_idmapping.h>
@@ -253,11 +253,11 @@ static struct file_system_type droid_lkm_devtmpfs_type = {
 	.name		= "devtmpfs",
 	.mount		= droid_lkm_devtmpfs_public_mount,
 	/*
-	 * 没有这一行，get_fs_type() 不会 try_module_get()，容器挂过 devtmpfs 之后
-	 * super_block->s_type 仍然指着这块模块内存，而 rmmod 照样成功。模块一卸载，
-	 * 下一个 open 走到 vfs_open 读 inode 就撞上悬空指针，整机 panic。
-	 * 加上 owner，只要还有 sb 活着模块就卸不掉（rmmod 报 EBUSY），这是唯一
-	 * 能保证「卸载前 sb 一定已经死掉」的硬约束。
+	 * Without this line get_fs_type() does not call try_module_get(). After a container has mounted devtmpfs,
+	 * super_block->s_type still points into this module's memory while rmmod still succeeds. Once unloaded,
+	 * the next open reads the inode in vfs_open, hits the dangling pointer and panics the system.
+	 * With owner set, the module cannot be unloaded while any sb is alive (rmmod reports EBUSY). This is the only
+	 * hard guarantee that every sb is dead before unload.
 	 */
 	.owner		= THIS_MODULE,
 };
@@ -357,7 +357,7 @@ static int droid_lkm_devtmpfs_parent(const char *name, struct dentry **parent_ou
 	const char *s = name;
 	int err = 0;
 
-	/* 挂载失败时 mnt / mnt_root 可能为 NULL; dget(NULL) 会读 NULL+0x98 直接 panic */
+	/* If the mount fails, mnt / mnt_root may be NULL; dget(NULL) would read NULL+0x98 and panic */
 	if (!droid_lkm_devtmpfs_mnt) {
 		droid_lkm_misc_err("devtmpfs: parent: mnt is NULL\n");
 		return -ENODEV;
@@ -737,19 +737,19 @@ static int droid_lkm_devtmpfs_resolve(void)
 	return 0;
 }
 
-/* 只做"挂载+打印+卸载"的探针模式: 不注册文件系统/不起线程/不 hook device_add */
-/* 是否启用"线程 + device_add hook"自动造节点。默认关:
- * 该路径需要精确的 dentry/inode 偏移, 在非 DDK 同源内核上会崩;
- * 关掉后只注册文件系统(已验证可用), 节点由用户态 mknod 填充。 */
+/* Probe mode that only mounts, prints and unmounts: no filesystem registration, thread or device_add hook */
+/* Whether to create nodes automatically with the thread and device_add hook. Off by default:
+ * that path needs exact dentry/inode offsets and crashes on kernels not built from the same DDK source;
+ * when off, only the filesystem is registered (verified to work) and userspace creates nodes with mknod. */
 static bool droid_lkm_devtmpfs_hook_enable;
 module_param_named(devtmpfs_hook, droid_lkm_devtmpfs_hook_enable, bool, 0444);
 MODULE_PARM_DESC(devtmpfs_hook, "enable thread + device_add hook to auto-create nodes (may crash on mismatched kernel)");
 
 #ifdef DROID_COMPONENT_BUILD
 /*
- * 合并进 droidspaces_core 后默认走最安全的 probe=2（只注册文件系统）。
- * 挂 kthread + device_add/device_del inline hook 的 probe=0 路径在开机
- * 早期可能卡开机；service.sh 仍显式传 devtmpfs_probe=2。
+ * Once merged into droidspaces_core, the default is the safest probe=2 (register the filesystem only).
+ * probe=0, with its kthread and device_add/device_del inline hooks, may hang early
+ * boot; service.sh still passes devtmpfs_probe=2 explicitly.
  */
 static int droid_lkm_devtmpfs_probe_only = 2;
 #else
@@ -765,7 +765,7 @@ static inline bool droid_lkm_devtmpfs_ptr_ok(const void *p)
 		return false;
 	if (IS_ERR((void *)v))
 		return false;
-	/* arm64 内核地址从 0xffff000000000000 起 */
+	/* arm64 kernel addresses start at 0xffff000000000000 */
 	return v >= 0xffff000000000000UL;
 }
 
@@ -948,19 +948,19 @@ int droid_lkm_misc_devtmpfs_release(void)
 	}
 
 	/*
-	 * 顺序不能反：先把内部 mount 摘掉，让 super_block 有机会死掉，
-	 * 再从全局链表摘 type。反过来做的话，type 已经不在链表里，但 sb->s_type
-	 * 还指着它，中间任何一次 open 都可能踩到半残的状态
+	 * The order matters: drop the internal mount first so the super_block can die,
+	 * then remove the type from the global list. The other way round, the type is off the list while sb->s_type
+	 * still points to it, and any open in between may hit a half torn down state
 	 */
 	if (droid_lkm_devtmpfs_mnt) {
 		struct super_block *s = droid_lkm_devtmpfs_mnt->mnt_sb;
 		int act = atomic_read(&s->s_active);
 
 		/*
-		 * 容器还挂着这个文件系统时，内部 mount 摘掉 sb 也不会死：容器那份
-		 * 引用还在，s_type 仍指向模块内存。rmmod 成功之后任何一次 open
-		 * 都会在 vfs_open 里读到悬空的 owner，整机 panic。这里直接拒绝，
-		 * 让 rmmod 因为模块引用非零而失败。基线是 1（内部这一份）
+		 * While a container still mounts this filesystem, dropping the internal mount does not kill the sb: the container
+		 * still holds a reference and s_type still points into module memory. Any open after a successful rmmod
+		 * would read the dangling owner in vfs_open and panic the system. Refuse here
+		 * so that rmmod fails on a non-zero module refcount. The baseline is 1 (the internal mount)
 		 */
 		if (act > 1) {
 			mutex_unlock(&droid_lkm_devtmpfs_lock);
@@ -985,9 +985,9 @@ int droid_lkm_misc_devtmpfs_release(void)
 	}
 
 	/*
-	 * 让还在 rcu 读侧的 get_fs_type()/mount 走完再返回。
-	 * 之后如果仍有 sb 活着，模块引用计数会拦住 rmmod（rmmod 报 EBUSY），
-	 * 而不是让 rmmod 成功、留下 s_type 悬空
+	 * Let get_fs_type()/mount calls still in the RCU read side finish before returning.
+	 * If an sb is still alive afterwards, the module refcount blocks rmmod (EBUSY)
+	 * instead of letting rmmod succeed and leave s_type dangling
 	 */
 	synchronize_rcu();
 

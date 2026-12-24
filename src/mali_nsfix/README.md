@@ -113,7 +113,7 @@ the old module goes away. A kprobe needs none of that and survives an OTA.
 
 ## Measured
 
-OPPO PHZ110, MediaTek MT6989, `mali_kbase_mt6989_r44`, Android 17, kernel
+`mali_kbase_mt6989_r44`, Android 17, kernel
 6.1.157, Droidspaces 7.2.0. `test/kbase_ctx_test.c` run from inside the
 container:
 
@@ -258,7 +258,7 @@ boot.
 
 ### Verified on one device
 
-Everything here was measured on OPPO PHZ110 / MT6989 / `6.1.157-android14-11`
+Everything here was measured on kernel `6.1.157-android14-11`
 with `mali_kbase_mt6989_r44`. Other vendor Mali drivers, other kernels and
 built-in configurations are untested.
 

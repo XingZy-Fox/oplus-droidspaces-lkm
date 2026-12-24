@@ -1,4 +1,3 @@
-// Public Domain since creation (AI-generated; no copyright subsists; not CC0).
 /*
  * shadow_hijack - shared hook engine linked into the unified lkm4ctr.ko.
  *
@@ -88,7 +87,7 @@
 #include <linux/spinlock.h>
 
 #include "shadow_hook.h"
-/* [INLINE] inline 文本改写后端（优先），kprobe 仅作短函数兜底 */
+/* [INLINE] inline text patching backend (preferred); kprobe only as a fallback for short functions */
 int shadow_inline_install(struct shadow_hook *hook);
 void shadow_inline_remove(struct shadow_hook *hook);
 #include "lkm4ctr_log.h"
@@ -903,19 +902,19 @@ EXPORT_SYMBOL_GPL(shadow_hook_remove);
 
 #else /* !(CONFIG_FUNCTION_TRACER && CONFIG_DYNAMIC_FTRACE) */
 /*
- * inline 文本改写开关，默认关闭。
+ * Switch for inline text patching, off by default.
  *
- * 为什么不默认开：inline 会直接改写函数入口的指令。这个模块钩了 55 个函数，
- * 包括 __arm64_sys_openat、getuid 系列、prepare_creds、get_fs_type 这些
- * 每次系统调用/每次权限检查都要走的路径。实测手动 insmod 一切正常，但开机
- * 由 service.sh 加载时会出现整个系统卡死（无 panic、adb 失联、管理器 ANR），
- * 且无法用手动加载复现。
+ * Why not on by default: inline rewrites function entry instructions. This module hooks 55 functions,
+ * including __arm64_sys_openat, the getuid family, prepare_creds and get_fs_type, paths taken on
+ * every system call / permission check. Manual insmod works fine, but loading from
+ * service.sh at boot hung the whole system (no panic, adb lost, manager ANR),
+ * not reproducible by loading manually.
  *
- * 没有定位到根因之前，默认必须是保守的那个后端：kprobe 只是往函数入口插一个
- * 断点，由内核的 kprobes 机制负责保存/恢复现场，出错时影响面小得多。
+ * Until the root cause is found the default must be the conservative backend: kprobe only puts one
+ * breakpoint at the entry, the kernel's kprobes machinery saves/restores state, and errors have far less impact.
  *
- * 想实验 inline：insmod 后 echo 1 > /sys/module/lkm4ctr/parameters/inline_hooks
- * 再重新加载本模块（或用 diagfs 重装钩子）。别放进开机自启。
+ * To experiment with inline: after insmod, echo 1 > /sys/module/lkm4ctr/parameters/inline_hooks
+ * and reload the module (or reinstall hooks through diagfs). Do not put it in boot autostart.
  */
 static bool inline_hooks;
 module_param_named(inline_hooks, inline_hooks, bool, 0644);
@@ -1040,26 +1039,26 @@ int shadow_hook_install(struct shadow_hook *hook)
 		return -ENOENT;
 
 	/*
-	 * [INLINE] 先试 inline 文本改写。成功后 hook->original 指向 trampoline
-	 * （不是被改写的入口），替换函数调用 original 时执行被搬走的原始指令，
-	 * 不会落回补丁点，因此不需要递归保护。
-	 * 函数入口装不下改写窗口时引擎返回 -EOPNOTSUPP，此时回落到 kprobe。
+	 * [INLINE] try inline text patching first. On success hook->original points to the trampoline
+	 * (not the patched entry), so calling original runs the moved instructions
+	 * and never lands on the patch point: no recursion protection needed.
+	 * If the entry cannot hold the window the engine returns -EOPNOTSUPP and we fall back to kprobe.
 	 */
 	err = inline_hooks ? shadow_inline_install(hook) : -EOPNOTSUPP;
 	if (!err) {
 		hook->inline_active = true;
 		/*
-		 * [NO-RETPROBE] inline 生效时**不装 kretprobe**。
+		 * [NO-RETPROBE] **no kretprobe** when inline is active.
 		 *
-		 * 那个 retprobe 的目的是"重定向期间持有模块引用"：ftrace 和 kprobe
-		 * 都是把调用劫持进替换函数，需要防中途卸载。inline 是入口直接跳过去，
-		 * 替换函数就在本模块里，这份引用没有意义；它反而给每次被 hook 的调用
-		 * 多带来一次陷阱 —— 正是本次改造要消掉的开销。
+		 * That retprobe exists to "hold a module reference during redirection": ftrace and kprobe
+		 * hijack the call into the replacement and must guard against unloading midway. Inline jumps straight
+		 * from the entry into the replacement inside this module, so the reference is pointless and adds
+		 * one more trap to every hooked call, exactly the overhead this change removes.
 		 *
-		 * 其回调里的 module_put() 在开 KCFI 的内核上还会触发 CFI 陷阱
-		 * （本机实测 pc=module_put+0xac，每次 hook 命中都炸）。
+		 * The module_put() in its callback also trips CFI on KCFI kernels
+		 * (measured here: pc=module_put+0xac, on every hook hit).
 		 *
-		 * 卸载安全改由 shadow_inline_remove() 的 RCU 同步 + 卸载检查保证。
+		 * Unload safety is now ensured by the RCU synchronisation of shadow_inline_remove() + the unload check.
 		 */
 		return 0;
 	}
@@ -1067,7 +1066,7 @@ int shadow_hook_install(struct shadow_hook *hook)
 	pr_debug("shadow_hook: inline %s unavailable (%d), kprobe fallback\n",
 		 hook->resolved_name, err);
 
-	/* kprobe 路径必须保留 retprobe：它靠这个持有模块引用防中途卸载 */
+	/* the kprobe path must keep the retprobe: it holds the module reference against unloading */
 	new_retprobe = !hook->retprobe_installed;
 	err = shadow_hook_retprobe_install(hook);
 	if (err)

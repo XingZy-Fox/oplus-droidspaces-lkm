@@ -1,4 +1,3 @@
-// Public Domain since creation (AI-generated; no copyright subsists; not CC0).
 /*
  * glue/readme.txt.c - contents of diagfs/readme.txt as a C string.
  *

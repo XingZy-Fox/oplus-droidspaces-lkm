@@ -1,4 +1,3 @@
-// Public Domain since creation (AI-generated; no copyright subsists; not CC0).
 /*
  * vendor_kernel_ovl_vfs_compat.c - resolves, at module-load time, every
  * VFS/security/exportfs helper the single vendored overlayfs source
@@ -64,7 +63,7 @@ VNS_OVL_VFS_COMPAT_LIST_BF(VNS_OVL_VFSC_DEFINE)
  *
  * Called from vendor/ipc/mqueue.c and glue/lkm4ctr_diagfs.c as
  * inode->i_ino = get_next_ino(). Unresolved on some vendor 6.12 kernels
- * (issue #3 / #4: "lkm4ctr 需要 get_next_ino —— 本内核未导出"), which made the
+ * (issue #3 / #4: "lkm4ctr needs get_next_ino, not exported by this kernel"), which made the
  * whole module refuse to load.
  *
  * Signature per include/linux/fs.h: unsigned int get_next_ino(void).
@@ -78,38 +77,38 @@ unsigned int __nocfi get_next_ino(void)
 }
 
 /*
- * backing_file_user_path - 防御性同名转发。
+ * backing_file_user_path - defensive same-name forwarder.
  *
- * 背景（issue #3 K90PM / #4 一加15，6.12.23-android16-5）
+ * Background (issue #3 K90PM / #4 OnePlus 15, 6.12.23-android16-5)
  * ------------------------------------------------------
- * 这两台设备的 lkm4ctr 报 "Unknown symbol backing_file_user_path"。
+ * lkm4ctr on these two devices reported "Unknown symbol backing_file_user_path".
  *
- * 诡异之处：源码里唯一的调用点在 vendor/fs/overlayfs/file.c 的
+ * The odd part: the only call site in the source is inside a branch in vendor/fs/overlayfs/file.c
  *   #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
- * 分支内，而 CI 的 android16-6.12 实测 vermagic 是 6.12.76（< 6.18），
- * 兼容头的 VNS_OVL_HAVE_BACKING_FILE_USER_PATH 也是同一条件。按静态分析
- * 这个符号**不该出现**，但 nm -u 确认它确实在 .ko 的未定义表里。
+ * while the android16-6.12 vermagic measured in CI is 6.12.76 (< 6.18),
+ * and VNS_OVL_HAVE_BACKING_FILE_USER_PATH in the compat header has the same condition. By static analysis
+ * the symbol **should not appear**, but nm -u confirms it is in the .ko's undefined table.
  *
- * 没拿到 DDK 的 include/generated/uapi/linux/version.h 之前无法进一步定位，
- * 所以先做防御：只要目标内核有这个名字（< 6.18 的树里通常没有声明），
- * 就提供一个同名函数把它接住；没有引用时靠 __maybe_unused 让编译器丢弃。
+ * This cannot be narrowed down without the DDK's include/generated/uapi/linux/version.h,
+ * so defend first: whenever the target kernel has this name (trees < 6.18 usually have no declaration),
+ * provide a same-name function to catch it; without references __maybe_unused lets the compiler drop it.
  *
- * 为什么不用 typeof(&name)：6.12 的标准头里根本没这个声明，typeof 会编不过。
- * 所以这里手写原型 —— struct path *backing_file_user_path(struct file *)。
+ * Why not typeof(&name): the 6.12 standard headers do not declare it at all, so typeof would not compile.
+ * So the prototype is written by hand: struct path *backing_file_user_path(struct file *).
  *
- * 解析放在 vns_ovl_vfs_compat_resolve() 里（那边已经在遍历符号表）。
+ * Resolved in vns_ovl_vfs_compat_resolve() (which already walks the symbol table).
  */
 #if !VNS_OVL_HAVE_BACKING_FILE_USER_PATH && \
 	LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
 
 struct file;
 
-/* 前置声明：带 within_module 守卫的解析 helper 在文件后面定义。
- * 这里必须用守卫版而不是裸 shadow_hook_resolve —— 本函数本身就是
- * 同名转发，裸解析会命中自己造成无限递归。 */
+/* Forward declaration: the resolve helper with the within_module guard is defined later in the file.
+ * The guarded version must be used, not bare shadow_hook_resolve: this function is itself a
+ * same-name forwarder, and bare resolution would hit itself and recurse forever. */
 static void *vns_ovl_vfsc_resolve(const char *name);
 
-/* 存指针的槽位；由 vns_ovl_vfs_compat_resolve() 填。 */
+/* slot holding the pointer; filled by vns_ovl_vfs_compat_resolve(). */
 static struct path *(*vns_bfup_slot)(struct file *);
 
 __maybe_unused struct path *__nocfi backing_file_user_path(struct file *f)
@@ -124,18 +123,18 @@ __maybe_unused struct path *__nocfi backing_file_user_path(struct file *f)
 #endif /* !VNS_OVL_HAVE_BACKING_FILE_USER_PATH && >= 6.12 */
 
 /*
- * kmem_cache_alloc_lru —— 6.0+ 的分配辅助，按版本分两种形态。
+ * kmem_cache_alloc_lru: 6.0+ allocation helper, two shapes by version.
  *
  *   [6.0, 6.10)  void *kmem_cache_alloc_lru(struct kmem_cache *, struct list_lru *, gfp_t)
- *   [6.10, ...)  void *kmem_cache_alloc_lru_noprof(...)  + 宏 kmem_cache_alloc_lru
+ *   [6.10, ...)  void *kmem_cache_alloc_lru_noprof(...)  + macro kmem_cache_alloc_lru
  *
- * 为什么必须用同名函数而不是对象式 #define：
- * include/linux/fs.h 里的 alloc_inode_sb() 是个 inline，它的函数体在头文件
- * 解析时就展开了，早于我们 compat 头的 #define。所以 6.6 上加的对象式 define
- * 根本管不到那处调用，符号照样被静态导入（CI #122 实测）。
+ * Why a same-name function and not an object-like #define:
+ * alloc_inode_sb() in include/linux/fs.h is an inline whose body is expanded when the header is
+ * parsed, before the #define of our compat header. So the object-like define added for 6.6
+ * never reached that call and the symbol was still statically imported (seen in CI #122).
  *
- * 6.10+ 那边内核自己也把 kmem_cache_alloc_lru 定义成宏，我们不能再定义同名
- * 函数（会被宏展开成语法错误），只能用 _noprof 这个名字。
+ * On 6.10+ the kernel itself defines kmem_cache_alloc_lru as a macro, so we cannot define a function of
+ * that name (macro expansion would make a syntax error); only the _noprof name can be used.
  */
 #if VNS_OVL_HAVE_KMEM_CACHE_ALLOC_LRU
 
@@ -166,14 +165,14 @@ void *__nocfi kmem_cache_alloc_lru_noprof(struct kmem_cache *s,
 
 
 /*
- * 下面这批 VFS 同名转发函数三层都编译：OLD/MID/NEW 的清单里现在都有
- * 对应的 X() 条目，指针一定存在。
+ * The VFS same-name forwarders below compile on all three tiers: the OLD/MID/NEW lists all have the
+ * matching X() entries, so the pointers always exist.
  *
- * 为什么用同名函数而不是 #define：
- *   - generic_read_dir 在 readdir.c 里被取地址（.read = generic_read_dir），
- *     (*ptr) 不是编译期常量；
- *   - 其余几个在 vendor/ipc/ 和 glue/lkm4ctr_diagfs.c 里被调用，
- *     那些文件不在 overlayfs 的 include 链上，够不到 compat 头的 #define。
+ * Why same-name functions and not #define:
+ *   - generic_read_dir has its address taken in readdir.c (.read = generic_read_dir),
+ *     and (*ptr) is not a compile-time constant;
+ *   - the others are called from vendor/ipc/ and glue/lkm4ctr_diagfs.c,
+ *     which are not on the overlayfs include chain and cannot see the compat header's #define.
  */
 /*
  * The definitions below forward to pointers that exist only in the MID
@@ -265,11 +264,11 @@ __nocfi void truncate_inode_pages_final(struct address_space *mapping)
 }
 
 /*
- * 下面两个只在 MID/NEW 层提供：__percpu_counter_init 和
- * percpu_counter_destroy 只进了 MID/NEW 的兼容清单，5.10 上
- * 它们本来就是导出的（实测 5.10 的静态导入清单里没有它们），
- * 不需要重定向。守卫必须和清单条目一致，否则 OLD 层会引用
- * 未声明的 vns_ovl_vfsc_* 指针。
+ * The two below exist only on MID/NEW: __percpu_counter_init and
+ * percpu_counter_destroy are only in the MID/NEW compat lists; on 5.10
+ * they are exported anyway (absent from 5.10's static import list), so
+ * no redirect is needed. The guard must match the list entries, or the OLD tier would reference
+ * undeclared vns_ovl_vfsc_* pointers.
  */
 #if VNS_OVL_TIER_MID
 /*
@@ -308,31 +307,31 @@ void __nocfi percpu_counter_destroy(struct percpu_counter *fbc)
 	if (vns_ovl_vfsc_percpu_counter_destroy)
 		vns_ovl_vfsc_percpu_counter_destroy(fbc);
 }
-#endif /* VNS_OVL_TIER_MID: percpu 同名函数只在 MID 提供（指针在 MID 清单里） */
+#endif /* VNS_OVL_TIER_MID: the percpu forwarders exist only on MID (the pointers are in the MID list) */
 
 /*
- * 同名转发函数（第二批）
+ * Same-name forwarders (second batch)
  *
- * 这五个符号即使加了 #define 也仍然被静态导入，原因各不相同：
+ * These five symbols were still statically imported even with #define, each for a different reason:
  *
  *   d_add / d_make_root / d_path
- *       glue/lkm4ctr_diagfs.c 和 glue/lkm4ctr_hotreload.c 调用，那两个文件
- *       用的是 vns_vfs_shared_syms.h（轻量头），不在 overlayfs 的 include
- *       链上，够不到 compat 头的 #define，而轻量头原本也没收它们。
+ *       called by glue/lkm4ctr_diagfs.c and glue/lkm4ctr_hotreload.c; those files
+ *       use vns_vfs_shared_syms.h (a light header), are not on the overlayfs include
+ *       chain, cannot see the compat header's #define, and the light header did not list them.
  *
  *   vfs_getattr_nosec
- *       vendor/fs/overlayfs/overlayfs.h 里的 inline 函数调用。头文件在所有
- *       .c 之前展开，那时 compat 头的 #define 还没生效。
+ *       called from inline functions in vendor/fs/overlayfs/overlayfs.h. Headers expand before all
+ *       .c code, when the compat header's #define is not yet in effect.
  *
  *   vfs_fsync_range
- *       vendor/fs/overlayfs/readdir.c 调用，而那个文件没被加兼容头
- *       （只有 dir/util/export/copy_up/file 加了）。
+ *       called by vendor/fs/overlayfs/readdir.c, which did not get the compat header
+ *       (only dir/util/export/copy_up/file did).
  *
- * 统一改用同名函数：模块内所有引用都链到这里，不产生静态导入，也不受
- * 宏展开顺序影响。
+ * All switched to same-name functions: every in-module reference links here, with no static import
+ * and no dependence on macro expansion order.
  *
- * 注意：这几条原本在 compat 头里有 #define，必须先删掉 —— 函数定义会被
- * 对象式宏展开，变成语法错误。
+ * Note: these had #defines in the compat header that must be removed first, or the function definitions
+ * get expanded by the object-like macros into syntax errors.
  */
 
 __nocfi void d_add(struct dentry *dentry, struct inode *inode)
@@ -370,22 +369,22 @@ __nocfi int vfs_getattr_nosec(const struct path *path, struct kstat *stat, u32 r
 }
 
 /*
- * 第二批「inline 体内调用」符号
+ * Second batch of "called inside inline bodies" symbols
  *
- * 这三个的对象式 #define 无效，因为调用发生在内核头文件的 static inline
- * 函数体里，那些体在我们 compat 头之前就解析完了：
+ * Object-like #define does not work for these three because the calls are inside static inline
+ * bodies in kernel headers, parsed before our compat header:
  *
  *   <linux/percpu_counter.h>:
  *     static inline void percpu_counter_destroy(struct percpu_counter *fbc)
  *     {
- *             percpu_counter_destroy_many(fbc, 1);      <-- 直接调用
+ *             percpu_counter_destroy_many(fbc, 1);      <-- direct call
  *     }
  *
- *   percpu_counter_init() 是宏 -> percpu_counter_init_many() -> __percpu_counter_init_many()
+ *   percpu_counter_init() is a macro -> percpu_counter_init_many() -> __percpu_counter_init_many()
  *
- * d_parent_ino 同理（6.12 从 overlayfs 的 inline 里调用）。
+ * Same for d_parent_ino (called from an overlayfs inline on 6.12).
  *
- * 签名取自上游 v6.12 头文件，不是猜的。
+ * Signatures are taken from the upstream v6.12 headers, not guessed.
  */
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
@@ -446,14 +445,14 @@ ssize_t __nocfi generic_read_dir(struct file *filp, char __user *buf,
 static unsigned int vns_ovl_resolve_failed;
 
 /*
- * 解析守卫（与 0009 的 trim_resolve() 同理，必备而非防御性代码）：
+ * Resolve guard (same as trim_resolve() of 0009; necessary, not defensive):
  *
- * 本文件定义了 get_next_ino / clear_inode / inc_nlink / generic_read_dir /
- * backing_file_user_path 等与内核同名的转发函数，而 shadow_hook_resolve()
- * 查的是 kallsyms 全表 —— **包含本模块自己的符号表**。若它把地址解析回
- * 我们自己的同名转发定义，指针就自指，第一次调用变成无限递归，内核栈
- * 一秒钟打穿。0009 的 trim_resolve() 已经记载过这个坑并加了守卫，这里
- * 必须同样处理。
+ * This file defines forwarders with kernel names (get_next_ino / clear_inode / inc_nlink /
+ * generic_read_dir / backing_file_user_path etc.), while shadow_hook_resolve()
+ * searches all of kallsyms, **including this module's own symbols**. If it resolves to
+ * our own forwarder, the pointer refers to itself, the first call recurses forever and the kernel stack
+ * overflows within a second. trim_resolve() of 0009 already records this pitfall and guards it; the same
+ * must be done here.
  */
 static void *vns_ovl_vfsc_resolve(const char *name)
 {
@@ -467,17 +466,17 @@ static void *vns_ovl_vfsc_resolve(const char *name)
 int vns_ovl_vfs_compat_resolve(void)
 {
 /*
- * 尽力解析，不因为单个符号失败就中止。
+ * Resolve as much as possible; do not abort on a single failure.
  *
- * 原先是第一个失败就 return -ENOENT。这在 full 版里没问题，但在精简版
- * （VNS_NO_OVERLAYFS）里 overlayfs 专用的符号必然解析不到，提前返回会让
- * 排在后面的核心符号（mqueue 依赖的那些）也留在 NULL —— 于是同名转发函数
- * 变成空操作，mq_init_ns 返回 -ENOMEM，整个模块装不上。
+ * It used to return -ENOENT at the first failure. Fine for the full build, but in the lite build
+ * (VNS_NO_OVERLAYFS) overlayfs-only symbols are bound to fail, and returning early left the
+ * core symbols listed later (those mqueue needs) NULL too: the forwarders became
+ * no-ops, mq_init_ns returned -ENOMEM and the whole module failed to load.
  *
- * 现在每个符号独立解析，全部尝试完再按失败数量报告。这样：
- *   full 版：全部成功，返回 0
- *   精简版：overlayfs 那些失败，但它们没人用；核心符号已经解析好
- * 失败数只用于日志，调用方不需要因为部分失败而放弃整个模块。
+ * Now each symbol is resolved independently and the failure count is reported after all are tried:
+ *   full build: all succeed, returns 0
+ *   lite build: the overlayfs ones fail but nobody uses them; core symbols are resolved
+ * The count is only for logging; callers need not give up the module on partial failure.
  */
 #define VNS_OVL_VFSC_RESOLVE(name) \
 	do { \

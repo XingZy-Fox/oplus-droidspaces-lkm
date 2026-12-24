@@ -1,4 +1,3 @@
-// Public Domain since creation (AI-generated; no copyright subsists; not CC0).
 #include <linux/kernel.h>
 #include <linux/module.h>
 
@@ -42,27 +41,27 @@ static int __init lkm4ctr_init(void)
 	}
 
 	/*
-	 * 同名的 file_remove_privs / kill_pid 是转发定义，必须在
-	 * shadow_hijack_init() 之后解析 —— 那一步才建立起 kallsyms 查询机制。
-	 * 解析失败不阻断加载：这两个符号都有降级路径。
+	 * The same-name file_remove_privs / kill_pid are forwarding definitions and must be resolved after
+	 * shadow_hijack_init(), which sets up the kallsyms lookup.
+	 * A failure does not block loading: both symbols have degraded paths.
 	 */
 	droid_trim_symbols_init();
 
 	/*
-	 * 解析 VFS 兼容清单里的符号。
+	 * Resolve the symbols of the VFS compat list.
 	 *
-	 * 这一步原本只在 overlayfs 初始化时做（vendor/fs/overlayfs/super.c），
-	 * 但那发生在 vendor_kernel_init() 之后。而 vendor_kernel_init() 里的
-	 * mqueue 初始化要经过 mqueue_fill_super()，那条路径会调用
-	 * inc_nlink/ihold/d_instantiate/current_umask 等 —— 如果这时指针还是
-	 * NULL，同名转发函数就是空操作，inode 建不出来，
-	 * mq_init_ns 最终返回 -ENOMEM（实测 Qualcomm SM7675 / 6.1.138：
+	 * This used to happen only at overlayfs init (vendor/fs/overlayfs/super.c),
+	 * but that is after vendor_kernel_init(). The mqueue init inside vendor_kernel_init()
+	 * goes through mqueue_fill_super(), which calls
+	 * inc_nlink/ihold/d_instantiate/current_umask etc.; with the pointers still
+	 * NULL the same-name forwarders are no-ops, the inode cannot be created and
+	 * mq_init_ns ends with -ENOMEM (measured on Qualcomm SM7675 / 6.1.138:
 	 * "failed to init default ipc namespace (-12)"）。
 	 *
-	 * 所以提前到这里。解析失败不阻断加载：overlayfs 会自己再调一次并
-	 * 按需降级，其它子系统各有兜底。
+	 * So it is done here. A failure does not block loading: overlayfs calls it again and
+	 * degrades as needed; other subsystems have their own fallbacks.
 	 */
-	/* 返回 0 表示「尽力解析完成」；失败数已在函数内部记入日志。 */
+	/* Returning 0 means "resolved as far as possible"; failures are logged inside. */
 	vns_ovl_vfs_compat_resolve();
 
 	ret = vendor_kernel_init();
@@ -135,9 +134,8 @@ MODULE_AUTHOR("GKI_KernelSU_SUSFS contributors");
  * additive to (not a replacement for) the per-file copyright headers and
  * fs/overlayfs's own MODULE_AUTHOR().
  */
-MODULE_AUTHOR("Linux kernel contributors (vendored ipc/, kernel/*_namespace.c, kernel/nsproxy.c, fs/overlayfs; see AGENTS.md and ../README.md)");
+MODULE_AUTHOR("Linux kernel contributors (vendored ipc/, kernel/*_namespace.c, kernel/nsproxy.c, fs/overlayfs)");
 MODULE_AUTHOR("cyanmint <cyanmint@cyanmint.net>");
-MODULE_AUTHOR("GitHub Copilot <https://github.com/copilot>");
 MODULE_DESCRIPTION("Unified lkm4ctr module: shared hook engine plus vendored namespace/IPC/mqueue/overlayfs compatibility. For providinig missing features to runnung containers on Android kernels");
 MODULE_VERSION(LKM4CTR_VERSION);
 #endif /* !DROID_COMPONENT_BUILD */

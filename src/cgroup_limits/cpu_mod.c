@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * droid_lkm_cpu — cpu.max 模拟（6.1 自研版）
+ * droid_lkm_cpu: cpu.max emulation (own 6.1 implementation)
  *
- * 目标：让 Droidspaces 的 --cpus（CPU 配额）在 CONFIG_CFS_BANDWIDTH=n 的
- * 内核上真正生效。
+ * Goal: make Droidspaces --cpus (CPU quota) actually work on kernels with
+ * CONFIG_CFS_BANDWIDTH=n.
  *
- * CFS_BANDWIDTH=n 的后果：
- *   - cpu_cfs_quota_us / cpu.max 的写路径不存在（cpu_max_write 整个在
- *     #ifdef 里被删掉）
- *   - throttle_cfs_rq / tg_set_cfs_bandwidth 执行体不存在
+ * Consequences of CFS_BANDWIDTH=n:
+ *   - the cpu_cfs_quota_us / cpu.max write path does not exist (all of cpu_max_write
+ *     is removed by #ifdef)
+ *   - throttle_cfs_rq / tg_set_cfs_bandwidth have no body
  *
- * 本模块用「时间片限流」替代 CFS 的平滑 throttle：
- *   1. cpu.max 文件挂在 memory 子系统上（v2 根只有 memory 可用，
- *      与 droid_lkm_pids 同理）
- *   2. write 解析 "<quota_us> <period_us>"，存进 per-cgroup xarray
- *   3. delayed_work 每 100ms 采样该 cgroup 的 cpu.stat usage_usec
- *   4. 窗口内用量超 quota → 把 cgroup 进程冻结（v1 freezer FROZEN）
- *   5. 窗口结束 → used 重置、解冻
+ * This module replaces CFS's smooth throttling with time-slice throttling:
+ *   1. the cpu.max file hangs off the memory subsystem (only memory is available at the v2 root,
+ *      same as droid_lkm_pids)
+ *   2. write parses "<quota_us> <period_us>" into a per-cgroup xarray
+ *   3. a delayed_work samples the cgroup's cpu.stat usage_usec every 100ms
+ *   4. usage above quota within the window -> freeze the cgroup's processes (v1 freezer FROZEN)
+ *   5. window ends -> reset used and thaw
  *
- * 冻结是"硬限流"而非"软限流"：被冻结的窗口进程完全不运行，之后恢复。
- * 这比 CFS 的 throttle 更暴力，但效果是真实的上限，不欺骗。
+ * Freezing is "hard" rather than "soft" throttling: frozen processes do not run at all, then resume.
+ * Harsher than CFS throttle, but the upper bound is real, not faked.
  *
- * 记账来源：/sys/fs/cgroup/<路径>/cpu.stat 的 usage_usec。
- * 该文件在这台设备上存在（vendor 内核的 cpu 子系统提供），
- * 用 filp_open + kernel_read 读取（每 100ms 一次，开销可忽略）。
+ * Accounting source: usage_usec in /sys/fs/cgroup/<path>/cpu.stat.
+ * The file exists on this device (provided by the vendor kernel's cpu subsystem),
+ * read with filp_open + kernel_read (every 100ms, negligible cost).
  *
- * 加载方式：insmod，不设开机自启。所有探针 best-effort。
+ * Loading: insmod, no autostart at boot. All probes are best-effort.
  */
 
 #include <linux/module.h>
@@ -58,48 +58,48 @@
 #define cpu_warn(fmt, ...)  pr_warn("[" TAG "] " fmt, ##__VA_ARGS__)
 #define cpu_err(fmt, ...)   pr_err("[" TAG "] " fmt, ##__VA_ARGS__)
 
-/* 采样周期：10ms。必须远小于默认 period(100ms)，否则"设基准"和
- * "窗口重置"两个分支就会占满每次 tick，永远走不到配额检查。 */
+/* Sampling period: 10ms. Must be far below the default period (100ms), or the "set baseline" and
+ * "reset window" branches would take every tick and the quota check would never run. */
 #define CPU_TICK_MS 10
 
-/* per-cgroup 状态 */
+/* per-cgroup state */
 struct cpu_priv {
-	atomic64_t quota_us;	/* 0=未启用; S64_MAX="max" 无限 */
+	atomic64_t quota_us;	/* 0=disabled; S64_MAX="max" unlimited */
 	atomic64_t period_us;
-	atomic64_t used_us;	/* 本窗口累计 */
+	atomic64_t used_us;	/* accumulated in this window */
 	atomic64_t window_start;/* ktime_to_us */
-	atomic64_t window_usage_base; /* 窗口起点累计 usage（us） */
-	atomic64_t frozen;	/* 0/1：当前是否被冻结 */
-	atomic_t dead;		/* 1=cgroup 已 rmdir，等待 tick 回收 */
+	atomic64_t window_usage_base; /* accumulated usage at window start (us) */
+	atomic64_t frozen;	/* 0/1: currently frozen */
+	atomic_t dead;		/* 1=cgroup rmdir'ed, waiting for the tick to reclaim */
 };
 
 static DEFINE_XARRAY(cpu_xa);
 
 /*
- * [安全] 条目生命周期。
+ * [Safety] entry lifetime.
  *
- * 原来的做法是 xarray 里存裸 struct cgroup *，销毁靠 cgroup_rmdir kprobe
- * 里直接 xa_erase + kfree。这有三个真实缺陷：
+ * The old code stored bare struct cgroup * in the xarray and destroyed entries with xa_erase + kfree
+ * directly in the cgroup_rmdir kprobe. That had three real defects:
  *
- *   1. cgroup 被释放后指针悬垂；copy_from_kernel_nofault 只能挡未映射内存，
- *      挡不住"内存被 slab 复用后读到垃圾但非 NULL"，于是仍会把野指针当
- *      struct cgroup 用 —— 这正是之前 css_task_iter_advance_css_set 空指针
- *      panic 的来源。
- *   2. kprobe 上下文里 xa_erase/kfree，与 tick 遍历并发 → 释放后使用。
- *   3. cpu_find() 返回 p 后没有任何引用计数，tick 里 kfree 与读写方竞争。
+ *   1. the pointer dangles after the cgroup is freed; copy_from_kernel_nofault only stops unmapped memory,
+ *      not "slab reused the memory, reads garbage but non-NULL", so the wild pointer was still used as a
+ *      struct cgroup: the source of the earlier css_task_iter_advance_css_set NULL pointer
+ *      panic.
+ *   2. xa_erase/kfree in kprobe context raced with the tick traversal -> use after free.
+ *   3. cpu_find() returned p with no reference count, so kfree in tick raced readers and writers.
  *
- * 现在的做法：
- *   - 建条目时用 percpu_ref_get(&cgrp->self.refcnt) 抓住 cgroup
- *     （等价于内核自己的 cgroup_get()）。cgroup 内存因此在整个条目存活
- *     期间都有效，野指针问题从根上消失。
- *   - 读方用 rcu_read_lock()，释放方先 xa_erase 再 synchronize_rcu()
- *     再 kfree，保证没有读方还握着 p。
- *   - kprobe 只置 dead 标记（不睡眠、不释放），真正回收放到 tick 工作队列。
- *   - 所有增删 cpu_priv 的地方都持 cpu_lock。
+ * Now:
+ *   - creating an entry pins the cgroup with percpu_ref_get(&cgrp->self.refcnt)
+ *     (equivalent to the kernel's cgroup_get()), so the cgroup memory stays valid for the entry's
+ *     whole life and the wild pointer problem is gone at the root.
+ *   - readers use rcu_read_lock(); the freer does xa_erase, then synchronize_rcu(),
+ *     then kfree, so no reader still holds p.
+ *   - the kprobe only sets the dead flag (no sleeping, no freeing); reclaim happens in the tick workqueue.
+ *   - every add/remove of cpu_priv holds cpu_lock.
  */
 static DEFINE_MUTEX(cpu_lock);
 
-/* 等价于内核 cgroup_get()：cgroup_get() 是 static inline，模块里拿不到符号 */
+/* Equivalent to the kernel's cgroup_get(): it is static inline, so modules cannot get the symbol */
 static void ctl_cgroup_get(struct cgroup *cgrp)
 {
 	if (!(READ_ONCE(cgrp->self.flags) & CSS_NO_REF))
@@ -112,7 +112,7 @@ static void ctl_cgroup_put(struct cgroup *cgrp)
 		percpu_ref_put(&cgrp->self.refcnt);
 }
 
-/* 调用前索引已被摘除；必须在可睡眠上下文调用（synchronize_rcu 会睡） */
+/* The index is already removed; must be called in sleepable context (synchronize_rcu sleeps) */
 static void __nocfi cpu_sig_cgroup(struct cgroup *cgrp, int sig);
 
 static void cpu_free_entry(unsigned long idx, struct cpu_priv *p)
@@ -120,8 +120,8 @@ static void cpu_free_entry(unsigned long idx, struct cpu_priv *p)
 	struct cgroup *cgrp = (struct cgroup *)idx;
 
 	/*
-	 * 被限流冻住的进程在条目消失前必须恢复：tick 摘除条目或模块卸载
-	 * 之后没人会再给它们发 SIGCONT，否则永久停在 T 态。
+	 * Throttled (stopped) processes must be resumed before the entry disappears: after the tick removes it or the
+	 * module unloads nobody sends them SIGCONT, and they would stay in T state forever.
 	 */
 	if (atomic64_read(&p->frozen)) {
 		atomic64_set(&p->frozen, 0);
@@ -132,7 +132,7 @@ static void cpu_free_entry(unsigned long idx, struct cpu_priv *p)
 	kfree(p);
 }
 
-/* 读方用：进入 RCU 临界区后才能安全解引用返回的 p */
+/* For readers: the returned p may only be dereferenced inside an RCU critical section */
 static struct cpu_priv *cpu_find(struct cgroup *cgrp)
 {
 	return xa_load(&cpu_xa, (unsigned long)cgrp);
@@ -180,7 +180,7 @@ static ssize_t cpu_max_write(struct kernfs_open_file *of, char *buf,
 		if (end == tmp)
 			return -EINVAL;
 		quota = (s64)q;
-		/* 可选 " <period>" */
+		/* optional " <period>" */
 		while (*end == ' ' || *end == '\t')
 			end++;
 		if (*end != '\0') {
@@ -196,8 +196,8 @@ static ssize_t cpu_max_write(struct kernfs_open_file *of, char *buf,
 	}
 
 	/*
-	 * 整段持 cpu_lock：建条目要取 cgroup 引用，且建/改必须和 tick 的
-	 * 回收串行。写 cpu.max 是低频操作，锁竞争可以忽略。
+	 * Holds cpu_lock throughout: creating an entry takes a cgroup reference, and create/update must be serialised
+	 * with the tick's reclaim. Writing cpu.max is rare, so contention is negligible.
 	 */
 	mutex_lock(&cpu_lock);
 	p = cpu_find(cgrp);
@@ -215,9 +215,9 @@ static ssize_t cpu_max_write(struct kernfs_open_file *of, char *buf,
 		atomic64_set(&p->frozen, 0);
 		atomic_set(&p->dead, 0);
 		/*
-		 * 先抓住 cgroup：条目存活期间它就不会被释放，tick 里拿到的
-		 * struct cgroup * 因此永远有效。写 cftype 时调用方持有该
-		 * cgroup 的活动引用，此刻取引用是安全的。
+		 * Pin the cgroup first: it is not freed while the entry lives, so the struct cgroup *
+		 * seen by tick is always valid. While writing a cftype the caller holds a live reference to
+		 * that cgroup, so taking a reference now is safe.
 		 */
 		ctl_cgroup_get(cgrp);
 		{
@@ -233,7 +233,7 @@ static ssize_t cpu_max_write(struct kernfs_open_file *of, char *buf,
 				return err;
 			}
 			if (old) {
-				/* 别人抢先建了：放掉我们多取的那一份 */
+				/* someone else created it first: drop our extra reference */
 				ctl_cgroup_put(cgrp);
 				kfree(p);
 				p = old;
@@ -289,13 +289,13 @@ static struct cftype cpu_max_files[] = {
 	{},
 };
 
-/* ---------------------------------------------------------- 冻结动作 ---
+/* ---------------------------------------------------------- freeze action ---
  *
- * 用 SIGSTOP/SIGCONT 而不是 v1 freezer：
- *   - 不需要把进程迁到别的 cgroup 层级（v1 freezer 是独立层级）
- *   - SIGSTOP 的进程进入 T 态，cpu.stat 的 usage 不再增长，正是限流效果
- *   - SIGCONT 恢复，进程继续
- * 通过 kallsyms 解析 css_task_iter / send_sig_info（均未导出）。
+ * SIGSTOP/SIGCONT rather than the v1 freezer:
+ *   - no need to move processes into another cgroup hierarchy (v1 freezer is separate)
+ *   - a SIGSTOPped process is in T state and cpu.stat usage stops growing, which is the throttling effect
+ *   - SIGCONT resumes it
+ * css_task_iter / send_sig_info are resolved through kallsyms (neither is exported).
  */
 
 static void (*p_css_task_iter_start)(struct cgroup_subsys_state *css,
@@ -306,14 +306,14 @@ static void (*p_css_task_iter_end)(struct css_task_iter *it);
 static int (*p_send_sig_info)(int sig, struct kernel_siginfo *info,
 			      struct task_struct *p);
 /*
- * [5.10] cgroup_rm_cftypes 在 5.10 里存在但**没有导出**（EXPORT_SYMBOL_GPL
- * 是 6.1 才加的）。直接链接会让 insmod 报
+ * [5.10] cgroup_rm_cftypes exists in 5.10 but is **not exported** (EXPORT_SYMBOL_GPL
+ * came in 6.1). Linking directly makes insmod report
  *   Unknown symbol cgroup_rm_cftypes
- * 整个模块装不上。改成运行时解析；解析不到时**不安装** CFTYPE，否则卸载
- * 时摘不掉，cgroup 子系统会留着指向已卸载模块的悬空指针（UAF）。
+ * and the whole module fails to load. Resolve at runtime; if unresolved **do not install** the CFTYPE, or it cannot be
+ * removed on unload and the cgroup subsystem keeps a dangling pointer into the unloaded module (UAF).
  */
 static int (*p_cgroup_rm_cftypes)(struct cftype *cfts);
-/* [TRIM] 6.12 等厂商内核未导出；未解析时不安装 cftype */
+/* [TRIM] not exported by some vendor kernels such as 6.12; no cftype if unresolved */
 static int (*p_cgroup_add_dfl_cftypes)(struct cgroup_subsys *ss,
 					struct cftype *cfts);
 
@@ -324,32 +324,32 @@ static void (*p_rstat_flush_release)(void);
 /*
  * [TRIM] kern_path / path_put
  *
- * 厂商内核常打开 CONFIG_TRIM_UNUSED_KSYMS，只保留树内模块用到的导出符号。
- * 这两个名字看着"到处都有"，在裁剪过的内核上却可能完全不在导出表里，
- * 直接链接会让整个 droid_lkm_cpu 装不上：
+ * Vendor kernels often enable CONFIG_TRIM_UNUSED_KSYMS, keeping only exports used by in-tree modules.
+ * These two names look "available everywhere" but can be missing from the export table on trimmed kernels,
+ * and linking directly makes all of droid_lkm_cpu fail to load:
  *
  *   droid_lkm_cpu: Unknown symbol path_put (err -2)
  *   droid_lkm_cpu: Unknown symbol kern_path (err -2)
  *
- * 实测：Meizu 21 Pro / Flyme 12.7.0.0A / 6.1.25-android14-11（issue #2）。
+ * Measured: Meizu 21 Pro / Flyme 12.7.0.0A / 6.1.25-android14-11 (issue #2).
  *
- * 这两处唯一用途是判断 sched_cfs_bandwidth_slice_us 这个 sysctl 是否已存在，
- * 所以改成运行时解析：解析不到就跳过存在性检查，直接注册。
+ * Their only use is checking whether the sched_cfs_bandwidth_slice_us sysctl already exists,
+ * so resolve at runtime: if unresolved, skip the existence check and register directly.
  */
 static int (*p_kern_path)(const char *name, unsigned int flags,
 			  struct path *path);
 static void (*p_path_put)(const struct path *path);
 
 /*
- * 解析一个内核符号，带两道保护：
+ * Resolve a kernel symbol, with two protections:
  *
- *   1. hk_resolve 走函数路径（消费者回调 → kallsyms 遍历 → kprobe），
- *      hk_resolve_data 走数据路径（不跟跳板，数据对象首字可能像跳转指令）。
+ *   1. hk_resolve takes the function path (consumer callback -> kallsyms walk -> kprobe),
+ *      hk_resolve_data the data path (no trampoline following; a data object's first word may look like a branch).
  *
- *   2. 解析结果如果落在本模块的地址范围内，说明拿到的是我们自己的同名 shim，
- *      不是内核函数。这种指针一旦调用就是自己调自己，必须当成"解析失败"。
- *      内核没有某个符号时，kallsyms 查找会顺着模块表找到 shim，
- *      所以这一步不是防御性代码，是真实会发生的路径。
+ *   2. If the result lies inside this module, we got our own same-name shim,
+ *      not the kernel function. Calling it would call ourselves, so treat it as "unresolved".
+ *      When the kernel lacks a symbol, the kallsyms lookup walks the module list and finds the shim,
+ *      so this is a path that really happens, not defensive code.
  */
 static void *cpu_ksym(const char *name)
 {
@@ -367,17 +367,17 @@ static unsigned long ctl_kn_priv_off;
 
 
 /*
- * cgroup 指针有效性校验。
+ * cgroup pointer validity check.
  *
- * 没有它就会 panic（实测：`css_task_iter_advance_css_set+0x28` 空指针
- * 解引用，地址 0x318）。原因是 xarray 里存的是裸 cgroup 指针，容器重启后
- * 旧 cgroup 被 rmdir 释放，但条目还在；tick 遍历到它时把已释放内存当成
- * struct cgroup 用。
+ * Without it: panic (measured: NULL dereference at `css_task_iter_advance_css_set+0x28`,
+ * address 0x318). The xarray held a bare cgroup pointer; after a container restart
+ * the old cgroup was rmdir'ed and freed while the entry remained; tick then used the freed memory as a
+ * struct cgroup.
  *
- * 两道防线：
- *   1. kprobe cgroup_rmdir 在删除时清掉对应条目（主动回收）
- *   2. 遍历前用 copy_from_kernel_nofault 探该 cgroup 的 kn 字段，
- *      读不到就跳过并顺手清掉（防御残留与竞态）
+ * Two lines of defence:
+ *   1. the cgroup_rmdir kprobe removes the matching entry on deletion (active reclaim)
+ *   2. before traversal, probe the cgroup's kn field with copy_from_kernel_nofault;
+ *      skip and clean up if unreadable (against leftovers and races)
  */
 static bool ctl_cgrp_alive(struct cgroup *cgrp)
 {
@@ -385,12 +385,12 @@ static bool ctl_cgrp_alive(struct cgroup *cgrp)
 
 	if (!cgrp)
 		return false;
-	/* cgrp->kn 是第一个指针字段之后的常用字段，用 nofault 读避免
-	 * 触碰已释放内存时再次崩在这里 */
+	/* cgrp->kn is a commonly used field after the first pointer; read it nofault to avoid
+	 * crashing here again on freed memory */
 	if (!ctl_read_ptr((unsigned long)cgrp + offsetof(struct cgroup, kn),
 			  &kn))
 		return false;
-	/* 活着的 cgroup 一定有 kernfs 节点 */
+	/* a live cgroup always has a kernfs node */
 	return kn != 0;
 }
 
@@ -410,24 +410,24 @@ static void cpu_resolve_syms(void)
 		cpu_ksym("cgroup_rstat_flush_release");
 	p_task_sched_runtime =
 		cpu_ksym("task_sched_runtime");
-	/* 5.10 未导出，解析不到就不安装 cftype（见声明处注释） */
+	/* not exported on 5.10; no cftype if unresolved (see the comment at the declaration) */
 	p_cgroup_rm_cftypes =
 		cpu_ksym("cgroup_rm_cftypes");
 	p_cgroup_add_dfl_cftypes =
 		cpu_ksym("cgroup_add_dfl_cftypes");
-	/* [TRIM] 裁剪内核上可能不存在，解析不到就跳过 sysctl 存在性检查 */
+	/* [TRIM] may be absent on trimmed kernels; skip the sysctl existence check if unresolved */
 	p_kern_path = cpu_ksym("kern_path");
 	p_path_put  = cpu_ksym("path_put");
 }
 
 /*
- * struct cgroup.bstat 的偏移：编译期 offsetof 以模块自己的头文件为准，
- * 运行内核如果 CONFIG_SCHED_CORE / CGROUP_SUBSYS_COUNT 不同，偏移就错。
- * 用 init_css_set 布局校验（同 droid_lkm_pids 的做法）：
- *   css_set 以 subsys[CGROUP_SUBSYS_COUNT] 开头，数 cgroup_subsys[] 的
- *   实际长度，修正 dfl_cgrp 偏移并校验 init_css_set.dfl_cgrp。
- * bstat 在 cgroup 的尾部区域，前面的 e_csets[CGROUP_SUBSYS_COUNT] 和
- * rstat 字段都受 SUBSYS_COUNT 影响，所以同样修正。
+ * Offset of struct cgroup.bstat: the compile-time offsetof follows the module's own headers,
+ * and is wrong if the running kernel differs in CONFIG_SCHED_CORE / CGROUP_SUBSYS_COUNT.
+ * Check the layout with init_css_set (as droid_lkm_pids does):
+ *   css_set starts with subsys[CGROUP_SUBSYS_COUNT]; count the real length of cgroup_subsys[],
+ *   correct the dfl_cgrp offset and check init_css_set.dfl_cgrp.
+ * bstat is in the tail of cgroup; e_csets[CGROUP_SUBSYS_COUNT] and the
+ * rstat fields before it depend on SUBSYS_COUNT too, so correct it the same way.
  */
 static void __nocfi cpu_layout_init(void)
 {
@@ -435,9 +435,9 @@ static void __nocfi cpu_layout_init(void)
 	int ret;
 
 	/*
-	 * 走共享层。这里原来只有一重校验（css_set.dfl_cgrp），缺了
-	 * task_struct.cgroups 那一重 —— 共享层把两重都做了，所以 cpu 这侧
-	 * 的校验强度顺带补齐。
+	 * Use the shared layer. There used to be only one check here (css_set.dfl_cgrp), without the
+	 * task_struct.cgroups one; the shared layer does both, so the cpu side
+	 * gets the stronger checking too.
 	 */
 	ret = ctl_layout_probe(&lay, "droid_lkm_cpu");
 	if (ret) {
@@ -446,8 +446,8 @@ static void __nocfi cpu_layout_init(void)
 	}
 
 	/*
-	 * bstat 修正：cgroup 的 e_csets[CGROUP_SUBSYS_COUNT] 在 bstat 之前，
-	 * SUBSYS_COUNT 差多少就修正多少 * 8（指针数组）。
+	 * bstat correction: cgroup's e_csets[CGROUP_SUBSYS_COUNT] precedes bstat,
+	 * so correct by the SUBSYS_COUNT difference * 8 (pointer array).
 	 */
 	ctl_bstat_off = offsetof(struct cgroup, bstat) +
 			(unsigned long)lay.delta_bytes;
@@ -470,7 +470,7 @@ static void __nocfi cpu_sig_cgroup(struct cgroup *cgrp, int sig)
 	    !p_css_task_iter_end || !p_send_sig_info)
 		return;
 
-	/* 用 cgroup 自己的 css（root css）遍历 */
+	/* iterate using the cgroup's own css (root css) */
 	css = &cgrp->self;
 	memset(&it, 0, sizeof(it));
 	p_css_task_iter_start(css, 0, &it);
@@ -484,9 +484,9 @@ static void __nocfi cpu_sig_cgroup(struct cgroup *cgrp, int sig)
 }
 
 /*
- * 读 cgroup 的 cpu.stat usage_usec。
- * 路径：/sys/fs/cgroup/<kn 路径>/cpu.stat
- * 用 kernfs 路径构造：of->kn 的完整路径由 kernfs_path 提供。
+ * Read the cgroup's cpu.stat usage_usec.
+ * Path: /sys/fs/cgroup/<kn path>/cpu.stat
+ * Built from the kernfs path: kernfs_path gives the full path of of->kn.
  */
 static bool cpu_debug;
 
@@ -494,11 +494,11 @@ module_param_named(debug, cpu_debug, bool, 0444);
 MODULE_PARM_DESC(debug, "log sampling state once per second");
 
 /*
- * 读 cgroup 的累计 CPU 时间（ns -> us）。
- * 不走 vfs（SELinux EACCES + hrtimer 上下文 panic 两重教训），
- * 直接读内核内部聚合字段：
- *   cgroup_rstat_flush_hold(cgrp) 刷出聚合值
- *   cgrp->bstat.cputime.sum_exec_runtime 读
+ * Read the cgroup's accumulated CPU time (ns -> us).
+ * Not through vfs (two lessons: SELinux EACCES and a panic in hrtimer context);
+ * read the kernel's internal aggregate field directly:
+ *   cgroup_rstat_flush_hold(cgrp) flushes the aggregate
+ *   then read cgrp->bstat.cputime.sum_exec_runtime
  *   cgroup_rstat_flush_release(cgrp)
  */
 static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
@@ -513,8 +513,8 @@ static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
 	    !p_css_task_iter_end || !p_task_sched_runtime)
 		return 0;
 
-	/* 进程实际活在 ds-enter 等子 cgroup，css_task_iter 只遍历本
-	 * cgroup 的 css_set，所以沿 children 递归累加整棵子树 */
+	/* Processes actually live in child cgroups such as ds-enter; css_task_iter only walks this
+	 * cgroup's css_set, so recurse over children and sum the whole subtree */
 	{
 		struct cgroup *kids[64];
 		int nkids = 0, ki = 0;
@@ -548,7 +548,7 @@ static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
 			}
 			p_css_task_iter_end(&it);
 
-			/* 收集子 cgroup（BFS，防深度过大） */
+			/* collect child cgroups (BFS, avoiding excessive depth) */
 			{
 				struct cgroup *child;
 				struct cgroup_subsys_state *cc;
@@ -559,14 +559,14 @@ static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
 					if (nkids >= 64)
 						break;
 					child = cc->cgroup;
-					/* 出 RCU 读区后还要解引用，先抓住引用 */
+					/* dereferenced after leaving the RCU read section, so take a reference first */
 					ctl_cgroup_get(child);
 					kids[nkids++] = child;
 				}
 				rcu_read_unlock();
 			}
 			if (n > 4096) {
-				/* 提前退出：还没处理到的子 cgroup 也要放引用 */
+				/* early exit: child cgroups not yet processed must be put too */
 				while (ki < nkids)
 					ctl_cgroup_put(kids[ki++]);
 				break;
@@ -596,12 +596,12 @@ static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
 	return (u64)(total / 1000);
 }
 
-/* ---------------------------------------------------------- 采样循环 ---
+/* ---------------------------------------------------------- sampling loop ---
  *
- * 注意：采样不能跑在 hrtimer 中断上下文里。filp_open/kernel_read 走完整
- * vfs 路径（path_openat → 锁、睡眠、用户地址访问），在中断上下文调用会
- * do_mem_abort 导致 kernel panic（本机已实测：cpu_tick+0x238 filp_open
- * → die_kernel_fault）。用 delayed_work 让采样在进程上下文执行。
+ * Note: sampling must not run in hrtimer interrupt context. filp_open/kernel_read go through the full
+ * vfs path (path_openat -> locks, sleeping, user address access); calling them in interrupt context
+ * causes do_mem_abort and a kernel panic (measured here: cpu_tick+0x238 filp_open
+ * -> die_kernel_fault). delayed_work runs the sampling in process context.
  */
 
 static struct delayed_work cpu_tick_work;
@@ -640,19 +640,19 @@ static void __nocfi cpu_tick(struct work_struct *w)
 		if (quota <= 0 || quota == S64_MAX)
 			continue;
 
-		/* 已 rmdir（kprobe 置位）或已不可用：摘条目并回收。
-		 * 这里在 workqueue 上下文，可以 synchronize_rcu()。 */
+		/* rmdir'ed (set by kprobe) or no longer usable: remove the entry and reclaim.
+		 * This is workqueue context, so synchronize_rcu() is allowed. */
 		if (atomic_read(&p->dead) || !ctl_cgrp_alive(cgrp)) {
 			bool removed = false;
 
 			mutex_lock(&cpu_lock);
 			/*
-			 * 锁外那个条件只是筛子。读到"该摘"到拿到锁之间，
-			 * 写 cpu.max 的一方（cpu_max_write 全程持 cpu_lock）
-			 * 可能把同一条目重新激活——复用走的就是同一个指针
-			 * （cpu_find 命中就跳过新建，只把 dead 复位），所以
-			 * xa_load==p 挡不住这种复用。拿锁后必须重验条件仍成立
-			 * 才动手，否则会误摘刚设好配额的活条目。
+			 * The condition outside the lock is only a filter. Between reading "remove" and taking the lock,
+			 * a writer of cpu.max (cpu_max_write holds cpu_lock throughout)
+			 * may re-activate the same entry, reusing the same pointer
+			 * (on a cpu_find hit creation is skipped and only dead is reset), so
+			 * xa_load==p does not catch the reuse. Re-check the condition under the lock
+			 * before acting, or a live entry with a fresh quota is removed.
 			 */
 			if (xa_load(&cpu_xa, idx) == p &&
 			    (atomic_read(&p->dead) ||
@@ -664,7 +664,7 @@ static void __nocfi cpu_tick(struct work_struct *w)
 			if (cpu_debug)
 				pr_info("[droid_lkm_cpu] drop cgrp=%px removed=%d\n",
 					cgrp, (int)removed);
-			/* 索引被别人摘走时，那份引用由摘除方负责释放 */
+			/* if someone else removed the index, the remover releases that reference */
 			if (removed)
 				cpu_free_entry(idx, p);
 			continue;
@@ -685,7 +685,7 @@ static void __nocfi cpu_tick(struct work_struct *w)
 			}
 
 			if (!wbase) {
-				/* 第一次采样：以当前累计值为基准 */
+				/* first sample: use the current total as the baseline */
 				atomic64_set(&p->window_usage_base, total);
 				atomic64_set(&p->window_start, now);
 				continue;
@@ -693,7 +693,7 @@ static void __nocfi cpu_tick(struct work_struct *w)
 
 			wstart = atomic64_read(&p->window_start);
 			if (wstart && now - wstart >= period) {
-				/* 窗口结束：重置基准并解冻 */
+				/* window ended: reset the baseline and thaw */
 				atomic64_set(&p->window_usage_base, total);
 				atomic64_set(&p->window_start, now);
 				atomic64_set(&p->used_us, 0);
@@ -710,7 +710,7 @@ static void __nocfi cpu_tick(struct work_struct *w)
 			atomic64_set(&p->used_us, wused);
 
 			if (cpu_debug) {
-				/* 每个 cgroup 独立节流打印 */
+				/* rate-limited printing per cgroup */
 				static unsigned long last_dbg[8];
 				static unsigned long dbg_cg[8];
 				unsigned long cgv = (unsigned long)cgrp;
@@ -748,15 +748,15 @@ static void __nocfi cpu_tick(struct work_struct *w)
 			      msecs_to_jiffies(CPU_TICK_MS));
 }
 
-/* ------------------------------------------------- cgroup_rmdir 清理 --- */
+/* ------------------------------------------------- cgroup_rmdir cleanup --- */
 
 static struct kprobe ctl_rmdir_probe;
 static bool ctl_rmdir_live;
 
 /*
- * 容器重启会 rmdir 掉旧 cgroup，但 xarray 里存的是裸指针。这里在删除
- * 时主动清条目，是防 panic 的第一道防线（第二道是 tick 里的
- * ctl_cgrp_alive 校验）。
+ * A container restart rmdirs the old cgroup while the xarray holds a bare pointer. Removing the entry
+ * at deletion time is the first line of defence against the panic (the second is the
+ * ctl_cgrp_alive check in tick).
  */
 static int __nocfi ctl_rmdir_pre(struct kprobe *p, struct pt_regs *regs)
 {
@@ -770,11 +770,11 @@ static int __nocfi ctl_rmdir_pre(struct kprobe *p, struct pt_regs *regs)
 		return 0;
 
 	/*
-	 * [安全] kprobe 上下文里不能做 xa_erase/kfree：
-	 *   - 会与 tick 遍历并发，造成释放后使用；
-	 *   - kfree 之后 tick 里那只指针就野了。
-	 * 这里只置 dead 标记（原子操作、不睡眠），真正回收交给 tick
-	 * 工作队列，那里可以安全地摘条目、drop 引用并 synchronize_rcu。
+	 * [Safety] no xa_erase/kfree in kprobe context:
+	 *   - it would race with the tick traversal, causing use after free;
+	 *   - after kfree the pointer held by tick is wild.
+	 * Only set the dead flag here (atomic, no sleeping); real reclaim is left to the tick
+	 * workqueue, where removing the entry, dropping the reference and synchronize_rcu are safe.
 	 */
 	rcu_read_lock();
 	cp = xa_load(&cpu_xa, v);
@@ -809,32 +809,32 @@ static void cpu_install_rmdir_probe(void)
 static struct cgroup_subsys *memory_ss;
 static bool cpu_files_live;
 
-/* --------------------------------------------------- sched sysctl 补位 ---
+/* --------------------------------------------------- sched sysctl stand-in ---
  *
- * Droidspaces 判定 CPU limit 可用性的条件是：
+ * Droidspaces considers CPU limit available when:
  *
  *   access("/proc/sys/kernel/sched_cfs_bandwidth_slice_us", F_OK) == 0 &&
  *       ds_cgroup_has_controller("cpu")
  *
- * 第二项由显示层（cgroup.controllers 里补 "cpu"）满足，第一项不行：
- * 这个 sysctl 是 CONFIG_CFS_BANDWIDTH 保护下的注册项，config=n 时内核
- * 根本不建这个文件，所以 access() 必然 ENOENT，--cpus 被跳过。
+ * The display layer satisfies the second (adds "cpu" to cgroup.controllers), but not the first:
+ * this sysctl is registered under CONFIG_CFS_BANDWIDTH; with config=n the kernel
+ * never creates the file, so access() returns ENOENT and --cpus is skipped.
  *
- * 内核把它定义在 kernel/sched/fair.c 的 sched_fair_sysctl 表里：
+ * The kernel defines it in the sched_fair_sysctl table in kernel/sched/fair.c:
  *
  *     .procname     = "sched_cfs_bandwidth_slice_us",
- *     .data         = &sysctl_sched_cfs_bandwidth_slice,   // 默认 5000
+ *     .data         = &sysctl_sched_cfs_bandwidth_slice,   // default 5000
  *     .maxlen       = sizeof(unsigned int),
  *     .mode         = 0644,
  *     .proc_handler = proc_dointvec_minmax,
  *     .extra1       = SYSCTL_ONE,
  *
- * register_sysctl() 是 EXPORT_SYMBOL，模块可以真的注册一张同名表，
- * 于是那个路径会真实存在、可读可写，而不是靠伪造 stat 骗过 access()。
+ * register_sysctl() is EXPORT_SYMBOL, so the module can register a real table of the same name:
+ * the path then really exists, readable and writable, instead of faking stat to fool access().
  *
- * 设备的 CONFIG_RANDSTRUCT_NONE=y，struct ctl_table 布局可靠，
- * 可以静态初始化。若哪天换成 RANDSTRUCT_FULL，这里会读到错位的
- * 字段——所以只在运行时校验 layout 之后再注册（见 cpu_sysctl_register）。
+ * The device has CONFIG_RANDSTRUCT_NONE=y, so the struct ctl_table layout is reliable
+ * and can be statically initialised. Under RANDSTRUCT_FULL misplaced fields would be
+ * read, so register only after verifying the layout at runtime (see cpu_sysctl_register).
  */
 static unsigned int cpu_cfs_slice_us = 5000;
 
@@ -853,15 +853,15 @@ static struct ctl_table cpu_sched_sysctls[] = {
 static struct ctl_table_header *cpu_sysctl_hdr;
 
 /*
- * __nocfi 是必需的，不是保险：这个函数通过 p_kern_path/p_path_put 做间接调用，
- * 而 CONFIG_CFI_CLANG=y 的内核会在每个间接调用点插检查，目标地址的
- * 类型签名对不上就 panic。解析出来的内核函数指针不经过 kCFI 的类型登记，
- * 所以凡是"调用解析指针"的函数都必须标 __nocfi —— 本文件里
- * cpu_sig_cgroup / cpu_read_usage / cpu_layout_init / cpu_tick 都标了，
- * 这两处是漏的。
+ * __nocfi is required, not a precaution: this function calls indirectly through p_kern_path/p_path_put,
+ * and a CONFIG_CFI_CLANG=y kernel checks every indirect call site and panics if the target's
+ * type signature does not match. Resolved kernel function pointers have no kCFI type registration,
+ * so every function that "calls a resolved pointer" must be __nocfi; in this file
+ * cpu_sig_cgroup / cpu_read_usage / cpu_layout_init / cpu_tick are marked,
+ * and these two had been missed.
  *
- * 参照：Dere3046/_patchHarmony 的 issue #12，MT6989 + CFI_CLANG 的内核上
- * 就是这类间接调用触发的 panic。
+ * Reference: issue #12 of Dere3046/_patchHarmony, where exactly this kind of indirect call
+ * panicked an MT6989 + CFI_CLANG kernel.
  */
 static void __nocfi cpu_sysctl_register(void)
 {
@@ -869,10 +869,10 @@ static void __nocfi cpu_sysctl_register(void)
 
 	if (cpu_sysctl_hdr)
 		return;
-	/* 只补上真正缺的那一项；内核自己注册过就别重复建。
-	 * [TRIM] 裁剪内核上 kern_path/path_put 可能解析不到 —— 跳过存在性检查
-	 * 直接注册。最坏情况是内核本来就注册过、这里多一个同名条目，功能不受影响；
-	 * 而直接链接的代价是整个模块装不上，两者权衡明显偏向跳过。 */
+	/* Add only the missing item; do not duplicate one the kernel registered itself.
+	 * [TRIM] kern_path/path_put may be unresolvable on trimmed kernels: skip the existence check
+	 * and register. Worst case the kernel already had it and there is a duplicate entry, harmless;
+	 * linking directly would cost the whole module, so skipping clearly wins. */
 	if (p_kern_path && p_path_put) {
 		if (p_kern_path("/proc/sys/kernel/sched_cfs_bandwidth_slice_us",
 				LOOKUP_FOLLOW, &p) == 0) {
@@ -934,8 +934,8 @@ static int __init __nocfi droid_lkm_cpu_init(void)
 	return 0;
 }
 
-/* 同 cpu_sysctl_register：p_cgroup_rm_cftypes 是解析出来的指针，
- * 间接调用必须绕开 CFI 检查，否则卸载模块时 panic。 */
+/* As in cpu_sysctl_register: p_cgroup_rm_cftypes is a resolved pointer,
+ * the indirect call must bypass the CFI check or unloading panics. */
 #ifdef DROID_COMPONENT_BUILD
 void __nocfi droid_cpu_component_exit(void)
 #else
@@ -958,8 +958,8 @@ static void __exit __nocfi droid_lkm_cpu_exit(void)
 	if (cpu_files_live)
 		p_cgroup_rm_cftypes(cpu_max_files);
 
-	/* 逐个摘除并释放：必须先 drop 我们持有的 cgroup 引用，
-	 * 否则对应 cgroup 永远回收不了（内存泄漏）。 */
+	/* Remove and free one by one: drop the cgroup reference we hold first,
+	 * or the cgroup is never reclaimed (memory leak). */
 	{
 		struct cpu_priv *victim;
 

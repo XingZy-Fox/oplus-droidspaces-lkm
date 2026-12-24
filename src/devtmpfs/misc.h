@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * misc.h - 从 droid_lkm_misc 抽出 devtmpfs 时用的最小替代头。
+ * misc.h - minimal replacement header used when extracting devtmpfs from droid_lkm_misc.
  *
- * 原项目的 misc.h 依赖 core.h / misc_proc.h 等一整串头文件,
- * 而 devtmpfs.c 真正用到的只有四个日志宏和一个符号解析函数。
- * 这里只提供这些, 避免把整个 droid_lkm 依赖树拖进来。
+ * The original misc.h pulls in core.h / misc_proc.h and a long chain of headers,
+ * while devtmpfs.c only uses four logging macros and one symbol lookup function.
+ * Only those are provided here, to avoid dragging in the whole droid_lkm dependency tree.
  */
 #ifndef DROID_LKM_MISC_H
 #define DROID_LKM_MISC_H
@@ -34,11 +34,11 @@ extern bool droid_lkm_misc_verbose;
 	} while (0)
 
 /*
- * 未导出的内核符号按名字解析。
+ * Resolve unexported kernel symbols by name.
  *
- * 走 hk 层而不是直接调 KallRecon：hk_resolve 先问消费者装的解析器，没有就
- * 遍历 kallsyms，再不行还对符号下一次一次性 kprobe。这让 devtmpfs 不再
- * 依赖 KallRecon 的 klp 指针。
+ * Goes through the hk layer instead of calling KallRecon: hk_resolve asks the consumer's resolver, then
+ * walks kallsyms, and finally places a one-shot kprobe. devtmpfs therefore no longer
+ * depends on KallRecon's klp pointer.
  *
  * Resolved through the hk layer instead of KallRecon's klp pointer: hk asks the
  * consumer's resolver, then walks kallsyms, then falls back to a one-shot
@@ -50,8 +50,8 @@ static inline unsigned long __nocfi droid_lkm_misc_sym(const char *name)
 }
 
 /*
- * 读取内核地址: 原项目用 KallRecon 的 safe_read, 它本身只是一层
- * copy_from_kernel_nofault, 这里直接调用, devtmpfs 不再依赖 KallRecon。
+ * Read a kernel address: the original used KallRecon's safe_read, only a wrapper around
+ * copy_from_kernel_nofault. Call it directly; devtmpfs no longer depends on KallRecon.
  *
  * Fault-tolerant kernel read: KallRecon's safe_read was only a wrapper around
  * copy_from_kernel_nofault, so devtmpfs no longer needs KallRecon at all.
@@ -62,10 +62,10 @@ static inline int droid_lkm_misc_read(void *dst, const void *src, size_t sz)
 }
 
 /*
- * droid_lkm_misc_report - 原项目用它把子功能状态上报到 procfs 供 App 读取。
- * 独立模块没有 procfs 上报面, 做成空实现即可:
- * 真正让 Droidspaces 认可硬件访问的是 /proc/filesystems 里出现 "devtmpfs",
- * 而那由 register_filesystem() 完成, 与这个上报无关。
+ * droid_lkm_misc_report - the original used it to report feature status to procfs for the app.
+ * A standalone module has no procfs reporting, so an empty implementation is enough:
+ * what makes Droidspaces accept hardware access is "devtmpfs" in /proc/filesystems,
+ * which register_filesystem() provides, independent of this report.
  */
 static inline void droid_lkm_misc_report(const char *feature, const char *state,
 					 const char *detail)

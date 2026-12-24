@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
-"""生成 validation.json —— 产物自证文件。
+"""Generate validation.json, the artifacts' self-attestation file.
 
-每个 .ko 记录模块名、KMI、SHA256、大小、vermagic；另记录产出它的 commit
-与源码树指纹。目的：用户/维护者拿到一个包，不用翻 git 就能核对
-「这个二进制是不是那份源码跑出来的」，也方便 CI 把验证证据留档。
+For each .ko record module name, KMI, SHA256, size and vermagic, plus the producing commit
+and source tree fingerprint. Purpose: users/maintainers can check from a package, without git,
+"was this binary built from that source", and CI can archive the evidence.
 
-设计借鉴 Shikochin/Droidspaces-LKM 的 validation.json（该仓库把来源与
-验证证据一起放进发布 ZIP）。这里保持纯离线：只读文件和 git，不联网。
+Design borrowed from validation.json of Shikochin/Droidspaces-LKM (which ships provenance and
+verification evidence in the release ZIP). Kept fully offline here: only reads files and git.
 
-用法:
+Usage:
     python3 scripts/gen_validation.py --ko-dir <dir> --out validation.json \
             [--commit <sha>] [--source-root <dir>]
 """
@@ -37,7 +37,7 @@ def sha256_file(path):
 
 
 def vermagic_of(path):
-    """从 .ko 里抠出 vermagic=...，设备侧脚本也是这么做的。"""
+    """Extract vermagic=... from a .ko, as the device-side script does."""
     try:
         with open(path, "rb") as f:
             data = f.read(1 << 20)
@@ -48,10 +48,10 @@ def vermagic_of(path):
 
 
 def source_fingerprints(root):
-    """关键源码目录的整体哈希 + 文件数。
+    """Combined hash + file count of the key source directories.
 
-    只取仓库内实际参与构建的部分（src/module/scripts/patches）。
-    逐文件路径 + 内容哈希再汇总，任何一处改动都会体现在 fingerprint 上。
+    Only the parts of the repository that take part in the build (src/module/scripts/patches).
+    Per-file path + content hashes are combined, so any change shows in the fingerprint.
     """
     out = {}
     for name in SOURCE_DIRS:

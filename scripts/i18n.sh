@@ -1,21 +1,21 @@
 #!/bin/sh
-# i18n.sh - 构建脚本的文案目录
+# i18n.sh - message catalogue of the build scripts
 #
-# 与 module/i18n.sh 分开：那份在设备上跑，靠 getprop 判定语言；
-# 这份在构建机/CI 容器里跑，没有 getprop，只能看 LANG / LC_ALL。
+# Separate from module/i18n.sh: that one runs on the device and picks the language via getprop;
+# this one runs on the build machine / CI container, has no getprop and can only look at LANG / LC_ALL.
 #
-# 判定顺序：
-#   LKM4CTR_LANG（显式指定，优先） -> LC_ALL -> LANG -> 英文
+# Order of precedence:
+#     LKM4CTR_LANG (explicit, preferred) -> LC_ALL -> LANG -> English
 #
-# 约束与模块侧相同：**标记与数据不翻译**。
-#   [OK] [FAIL] [WARN] [SYM] [MISS]    标记
-#   KMI 标签、模块名、符号名、路径      数据
-# 只翻译标记后面的人读描述。
+# Same constraint as on the module side: **markers and data are not translated**.
+#     [OK] [FAIL] [WARN] [SYM] [MISS]    markers
+#     KMI labels, module names, symbol names, paths      data
+# Only the human-readable description after the marker is translated.
 #
-# 注意：这里的文案是 **printf 格式串**，不是成品句子。
-# 变量（$KMI、模块名、符号名）在调用点才替换 —— i18n.sh 被 source 时
-# 那些变量还不存在，直接写进字符串会展开成空。
-# 调用方式：
+# Note: the messages here are **printf format strings**, not finished sentences.
+# Variables ($KMI, module and symbol names) are substituted at the call site: they do not exist
+# yet when i18n.sh is sourced, so writing them into the strings would expand to nothing.
+# How to call:
 #   printf "$B_MISSING\n" "$KMI" "$missing"
 
 if [ -z "${LKM4CTR_LANG:-}" ]; then
@@ -28,21 +28,21 @@ fi
 BUILD_LANG="$LKM4CTR_LANG"
 
 # ---------------------------------------------------------------------------
-# 英文默认值。各语言分支只覆盖自己翻译过的键。
-# %s 的位置见每行末尾注释。
+# English defaults. Language branches only override the keys they translate.
+# See the comment at the end of each line for the %s positions.
 # ---------------------------------------------------------------------------
 B_HAVE='present'
 B_ABSENT='absent'
 B_NONE='none'
 
-# %s=GUARD_MODE  %s=GUARD_CFLAGS 或 none
+# %s=GUARD_MODE  %s=GUARD_CFLAGS or none
 B_STACK_PROBE='stack protector: tree=%s extra flags=[%s]'
 # %s=KDIR
 B_NO_CONFIG='cannot locate %s/.config; stack protector mode undetermined, symbol check runs after the build'
 B_SRC_TREE='source tree'
 B_NO_KSRC='kernel source tree not found, falling back to the in-repo copy'
 
-# %s=模块文件名
+# %s=module file name
 B_RELOC_C='%s issues a CALL26 to a data symbol (declared with the wrong type):'
 
 # %s=KMI
@@ -53,7 +53,7 @@ B_VKMS_PATCH_NOEFF='vkms @ %s (patch had no effect, not building)'
 B_VKMS_NO_SRC='vkms @ %s (no source in kernel tree)'
 B_MACVLAN_REWRITE='macvlan @ %s (source rewrite failed, symbol dependencies remain)'
 B_MACVLAN_NO_SRC='macvlan @ %s (no source in kernel tree)'
-# %s=模块名  %s=KMI
+# %s=module name  %s=KMI
 B_DLM_AUDIT='%s @ %s failed symbol type check, artifact removed'
 B_DLM_NOPROD='%s @ %s (no artifact)'
 B_MALI_NOPROD='mali_nsfix @ %s (no artifact)'
@@ -62,27 +62,27 @@ B_MALI_NOSRC='mali_nsfix @ %s (src/mali_nsfix missing)'
 
 # %s=KMI
 B_SYMCHECK_HEAD='=== %s symbol check ==='
-# %s=模块文件名  %s=符号名
+# %s=module file name  %s=symbol name
 B_SYM_BAD='%s imports %s -- not exported by some kernels'
 B_SYM_OK='no known non-portable symbols'
-# %s=计数
+# %s=count
 B_SYM_WARN='%s found; confirm the target kernel export table before shipping'
 # %s=KMI
 B_PROD_HEAD='=== %s artifacts ==='
-# %s=计数
+# %s=count
 B_FAIL_HEAD='=== failures for this KMI (%s) ==='
-# %s=KMI  %s=缺失模块列表
+# %s=KMI  %s=list of missing modules
 B_MISSING='[FAIL] %s missing modules:%s'
 B_INCOMPLETE='a partial package must not be published'
 B_ALL_PRESENT='all required modules present'
 B_NO_NM='no nm/llvm-nm found; the symbol manifest will be empty and devices cannot report which symbol is missing'
-# %s=工具名
+# %s=tool name
 B_NM_TOOL='symbol extraction tool: %s'
-# %s=文件名  %s=条数
+# %s=file name  %s=number of entries
 B_MANIFEST='symbol manifest: %s (%s entries)'
 
 # ---------------------------------------------------------------------------
-# 语言覆盖
+# language overrides
 # ---------------------------------------------------------------------------
 case "$BUILD_LANG" in
 zh)

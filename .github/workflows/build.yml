@@ -1,18 +1,18 @@
 name: Module Build
 run-name: Module build · KMI ${{ inputs.kmis || 'all' }}${{ inputs.package && ' · packaged' || '' }}${{ inputs.version && format(' · {0}', inputs.version) || '' }}
 
-# 为全部支持的 arm64 GKI KMI 构建 Droidspaces 所需的可加载模块，
-# 并打包成一个按 KMI 自动选择的 KernelSU 模块。
+# Build the loadable modules Droidspaces needs for every supported arm64 GKI KMI
+# and package them into one KernelSU module that selects by KMI.
 #
-# 产物:
-#   droidspaces_core-<kmi>.ko  devtmpfs + IPv6 NAT + macvlan + pids/cpu/uart_guard 组件
-#   droidspaces-lkm-arm64-<ver>.zip   唯一模块包, 内含全部 KMI, 开机按 osrelease 自动选
-#   source-<tag>.tar.gz              对应源码快照 (GPL-2.0 要求)
+# Outputs:
+#     droidspaces_core-<kmi>.ko  devtmpfs + IPv6 NAT + macvlan + pids/cpu/uart_guard components
+#     droidspaces-lkm-arm64-<ver>.zip   the single module package, all KMIs, picked by osrelease at boot
+#     source-<tag>.tar.gz              matching source snapshot (required by GPL-2.0)
 #
-# 构建用 SukiSU-Ultra 的 DDK 容器, 内含该 KMI 真实的
-# vmlinux + Module.symvers + 匹配的 clang 工具链。
-# 比 git clone kernel/common + gki_defconfig + modules_prepare 可靠得多,
-# 后者只有 stub/空的符号 CRC, 会导致 modpost 报未解析核心符号。
+# Builds use the SukiSU-Ultra DDK containers, which carry that KMI's real
+# vmlinux + Module.symvers + matching clang toolchain.
+# Far more reliable than git clone kernel/common + gki_defconfig + modules_prepare,
+# which only yields stub/empty symbol CRCs and makes modpost report unresolved core symbols.
 #
 # Build every loadable module Droidspaces needs for all supported arm64 GKI
 # KMIs and package them into ONE KernelSU module that auto-selects by KMI.
@@ -29,9 +29,9 @@ run-name: Module build · KMI ${{ inputs.kmis || 'all' }}${{ inputs.package && '
 # which only has stub/empty symbol CRCs and makes modpost report unresolved
 # core symbols.
 
-# 可复用构建工作流：只负责编译 + 打包 + 上传产物，**不做任何发布**。
-# 由 ci.yml（push / PR）和 release.yml（打 tag）调用。
-# 想手动跑一次构建，用 workflow_dispatch。
+# Reusable build workflow: only compiles, packages and uploads artifacts, **never releases**.
+# Called by ci.yml (push / PR) and release.yml (tags).
+# Use workflow_dispatch to run a build by hand.
 #
 # Reusable build workflow: compile + package + upload artifacts only, it
 # **never publishes**. Called by ci.yml (push / PR) and release.yml (tag).
@@ -55,9 +55,9 @@ on:
         type: boolean
         default: false
       version:
-        # 写进模块包的 module.prop。不传就沿用仓库里的值，
-        # 那样所有测试版报的版本号都一样，用户贴日志时分不清装的是哪个 ——
-        # issue #2 就因为这个把排查带偏过。
+        # Written into the package's module.prop. If omitted, the value in the repository is kept,
+        # and then every test build reports the same version, so user logs cannot tell which one is installed.
+        # issue #2 was misdiagnosed because of exactly this.
         #
         # Written into the packaged module.prop. When omitted the repo value is
         # kept, so every test build reports the same version and users cannot
@@ -78,8 +78,8 @@ on:
         required: false
         type: string
         default: '20260828'
-      # 手动跑全量时通常也想要 zip 产物；这个开关只影响是否打包，
-      # 不发布 —— 发布始终走 release.yml 打 tag。
+      # A manual full run usually wants the zip too; this switch only controls packaging,
+      # not releasing: releases always go through release.yml on a tag.
       #
       # A manual full run usually wants the zip too; this switch only controls
       # packaging, never publishing - releases always go through release.yml.
@@ -113,8 +113,8 @@ jobs:
           REQUESTED: ${{ inputs.kmis }}
         run: |
           set -euo pipefail
-          # '' 和 'all' 都表示全量。不能用 ${REQUESTED:-...} 单独处理，
-          # 因为调用方（ci.yml 的 full_matrix）传的哨兵值必须显式识别。
+          # Both '' and 'all' mean everything. ${REQUESTED:-...} alone cannot handle this,
+          # because the sentinel passed by the caller (full_matrix in ci.yml) must be recognised explicitly.
           # Both '' and 'all' mean the full matrix. ${REQUESTED:-...} alone is
           # not enough: the sentinel passed by ci.yml's full_matrix must be
           # recognized explicitly.
@@ -155,8 +155,8 @@ jobs:
       - name: Compile modules
         env:
           KMI: ${{ matrix.kmi }}
-          # 保留未 strip 的 .ko.debug 供事后分析；它们落在 out/dbg/，
-          # 不会被打包（打包只认 *.ko）。
+          # Keep the unstripped .ko.debug for post-mortem; they go to out/dbg/
+          # and are not packaged (packaging only takes *.ko).
           #
           # Keep the unstripped .ko.debug for later analysis; they land in
           # out/dbg/ and never enter a package (packaging only matches *.ko).
@@ -183,9 +183,9 @@ jobs:
             vm=$(modinfo -F vermagic "$f" 2>/dev/null || strings "$f" | grep -m1 'vermagic=' | sed 's/vermagic=//')
             echo "  vermagic : $vm"
             echo "  大小 / size: $(du -h "$f" | cut -f1)"
-            # 体积门禁: debug_info 曾让单模块 8-10 MB、合并包 64.8 MB。
-            # build_modules.sh 的 strip_products 用 llvm-strip -g 去掉它;
-            # 超过 4 MB 说明 strip 没跑到, 直接让这一格红。
+            # Size gate: debug_info once made single modules 8-10 MB and the package 64.8 MB.
+            # strip_products in build_modules.sh removes it with llvm-strip -g;
+            # above 4 MB means strip did not run, so fail this matrix cell.
             # Size gate: debug_info once pushed one module to 8-10 MB and the
             # combined zip to 64.8 MB. strip_products in build_modules.sh
             # removes it with llvm-strip -g; over 4 MB means strip did not run,
@@ -195,7 +195,7 @@ jobs:
               echo "  ::error::$n 未 strip / not stripped (${sz} B > 4 MiB), 检查 build_modules.sh 的 strip_products / check strip_products"
               FAIL=1
             fi
-            # struct module 尺寸: 设备上厂商 ko 统一 1088 (0x440)
+            # struct module size: vendor ko files on the device are uniformly 1088 (0x440)
             # struct module size: vendor .ko on device is always 1088 (0x440)
             tm=$(readelf -SW "$f" 2>/dev/null | awk '/this_module/{print $6; exit}')
             if [ -n "$tm" ]; then
@@ -203,8 +203,8 @@ jobs:
               echo "  this_module: 0x$tm = $dec 字节 / bytes"
               [ "$dec" -eq 1088 ] || echo "  ::warning::与 1088 不同, 设备可能拒绝加载 / differs from 1088, the device may refuse to load"
             fi
-            # 入口符号。用 nm/objdump 双路判断: DDK 容器里的 readelf
-            # 对某些 .ko 输出格式不同, grep -w 会漏。
+            # Entry symbols. Check with both nm and objdump: readelf in the DDK container
+            # prints some .ko files differently and grep -w would miss them.
             # Entry symbol, checked both ways: the DDK readelf formats some .ko
             # differently and grep -w misses them.
             has_init=0
@@ -216,8 +216,8 @@ jobs:
             if [ "$has_init" -eq 1 ]; then
               echo "  init_module: OK"
             else
-              # 只警告不失败: 老内核的 modpost 输出格式可能不同,
-              # 产物本身已在构建阶段生成成功, 标红会让整条矩阵误判。
+              # Warn only: modpost output may differ on old kernels,
+              # and the artifact already built fine; failing here would misjudge the whole matrix.
               # Warn only: old modpost output differs, the artifact was already
               # produced successfully during the build, and failing here would
               # mark the whole matrix red by mistake.
@@ -237,8 +237,8 @@ jobs:
   validate:
     name: Generate validation evidence
     needs: [prepare, build]
-    # 与 package 同一门槛：构建被取消就不做；失败也照实记录已有产物，
-    # 这样 validation.json 反映的是「实际产出了什么」，不是「本该产出什么」。
+    # Same gate as package: skipped if the build is cancelled; on failure still record what exists,
+    # so validation.json reflects what was produced, not what should have been.
     #
     # Same gate as package: skip when the build was cancelled, but record what
     # exists even on failure, so validation.json reflects what was actually
@@ -276,8 +276,8 @@ jobs:
   package:
     name: Assemble release packages
     needs: [prepare, build, validate]
-    # CI 只用 ko-* artifact 做汇总，不需要模块 zip 和源码快照；
-    # 打包只在发布时做，省掉 CI 关键路径上的一次压缩。
+    # CI only needs the ko-* artifacts for the summary, not the module zip or source snapshot;
+    # packaging happens only at release, saving one compression on the CI critical path.
     #
     # CI only aggregates the ko-* artifacts and needs neither the module zip
     # nor the source snapshot; packaging runs on releases only and saves one
@@ -308,8 +308,8 @@ jobs:
           mkdir -p dist
           if [ -d ko-all ]; then
             find ko-all -name '*.ko' -exec cp -v {} dist/ \;
-            # 符号依赖清单（build_modules.sh 生成）也要进 dist，
-            # 否则装到模块包里就没有 —— 见 module/action.sh 的「内核导出检查」
+            # The symbol dependency list (generated by build_modules.sh) must go into dist too,
+            # or the module package lacks it: see the kernel export check in module/action.sh
             # The symbol dependency lists (built by build_modules.sh) go into
             # dist too, otherwise the module zip lacks them - see the kernel
             # export check in module/action.sh.
@@ -325,8 +325,8 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/src
           mkdir -p /tmp/src
-          # 1) lkm4ctr 源码已在仓库内 / lkm4ctr sources are vendored in this repo
-          # 2) 本仓库全部内容（构建脚本、补丁、文档、update.json 都在里面）
+          # 1) lkm4ctr sources are vendored in this repo
+          # 2) everything in this repository (build scripts, patches, docs, update.json)
           # 2) everything in this repo (build scripts, patches, docs, update.json)
           tar cf - --exclude=.git --exclude=dist --exclude=out . | ( cd /tmp/src && tar xf - )
           tar czf dist/source-$(date +%Y%m%d).tar.gz -C /tmp/src .
@@ -340,14 +340,14 @@ jobs:
           STAGE="$RUNNER_TEMP/ksu"
           rm -rf "$STAGE"; mkdir -p "$STAGE/ko"
 
-          # 所有 .ko 都进同一个包；vkms 默认不加载，安装时在非 Mali 平台
-          # （例如高通）会直接跳过。
+          # All .ko files go into one package; vkms is not loaded by default and installation
+          # on non-Mali platforms (e.g. Qualcomm) skips it.
           #
           # Every .ko goes into one package; vkms is not loaded by default and
           # the installer skips it on non-Mali platforms (e.g. Qualcomm).
           cp dist/*.ko "$STAGE/ko/"
-          # 符号清单随 ko 一起进包：action.sh 与 service.sh 用它查
-          # /proc/kallsyms 的 __ksymtab_，直接报出本内核缺哪些符号
+          # The symbol list ships with the ko files: action.sh and service.sh use it to check
+          # __ksymtab_ in /proc/kallsyms and report which symbols this kernel lacks
           # The symbol lists ship next to the .ko: action.sh and service.sh use
           # them to scan /proc/kallsyms' __ksymtab_ and report exactly which
           # symbols this kernel is missing.
@@ -355,17 +355,17 @@ jobs:
           cp module/module.prop module/customize.sh module/post-fs-data.sh module/service.sh \
           module/uninstall.sh module/action.sh module/boot-completed.sh module/i18n.sh \
           module/kmi.sh module/ko.sh "$STAGE/"
-          # 默认显示路线配置 / default display-route config
+          # default display-route config
           cp module/route "$STAGE/route"
-          # 验证证据随包走：用户拿到 zip 就能核对二进制哈希与产出 commit。
+          # Verification evidence ships with the package: users can check binary hashes and the source commit.
           # Validation evidence ships too: from the zip alone a user can check
           # the binary hashes against the producing commit.
           cp dist/validation.json "$STAGE/" 2>/dev/null || echo "::warning::没有 validation.json / no validation.json"
           chmod 755 "$STAGE"/*.sh
           sed -i 's/\r$//' "$STAGE"/*.sh "$STAGE/module.prop" "$STAGE"/ko/symcheck-*.txt 2>/dev/null || true
-          # 把本次构建的版本号写进 module.prop。
-          # 不写的话所有测试版都报仓库里那个固定的版本号，用户贴日志时
-          # 分不清装的是哪个版本 —— issue #2 的排查就因为这个走偏过。
+          # Write this build's version into module.prop.
+          # Otherwise every test build reports the fixed version in the repository and user logs
+          # cannot tell which one is installed; the issue #2 investigation went astray this way.
           #
           # Write this build's version into module.prop. Otherwise every test
           # build reports the repo's fixed version and users cannot tell
@@ -373,21 +373,21 @@ jobs:
           if [ -n "${{ inputs.version }}" ]; then
             v="${{ inputs.version }}"
             sed -i "s|^version=.*|version=$v|" "$STAGE/module.prop"
-            # versionCode 必须落在 int32 范围内。
+            # versionCode must fit in int32.
             #
-            # KernelSU 的 Module.kt 把 versionCode 声明成 Int，Downloader.kt
-            # 用 .toInt() 解析；超过 Integer.MAX_VALUE (2147483647) 时 Kotlin
-            # 直接抛 NumberFormatException，更新检查整个失败 —— 表现为
-            # 「永远收不到更新」。
+            # KernelSU's Module.kt declares versionCode as Int and Downloader.kt
+            # parses it with .toInt(); above Integer.MAX_VALUE (2147483647) Kotlin
+            # throws NumberFormatException and the update check fails entirely, which shows up as
+            # "updates never arrive".
             #
-            # 所以不能用 %Y%m%d%H%M（12 位，2026 亿，超了 94 倍）。
-            # 用 YYYYMMDD + 2 位当日序号：
-            #   seq = 小时*4 + 分钟/15  -> 00..95，4 槽/小时、96 槽/天
-            #   2026111700 .. 2026111795，最大 2,026,117,995 < 2,147,483,647
-            # 到 2147 年都不会溢出。
+            # So %Y%m%d%H%M cannot be used (12 digits, about 200 billion, 94 times too big).
+            # Use YYYYMMDD + a 2-digit sequence within the day:
+            #     seq = hour*4 + minute/15  -> 00..95, 4 slots per hour, 96 per day
+            #     2026111700 .. 2026111795, maximum 2,026,117,995 < 2,147,483,647
+            # No overflow until the year 2147.
             #
-            # 只算一次并落盘到 dist/version-code.txt：release.yml 要靠这个
-            # 文件把完全相同的值写进 update.json。
+            # Compute once and save to dist/version-code.txt: release.yml uses that
+            # file to write exactly the same value into update.json.
             #
             # versionCode must fit in int32. KernelSU's Module.kt declares it
             # as Int and Downloader.kt parses with .toInt(); above
@@ -414,17 +414,17 @@ jobs:
             echo "::warning::没有传 version，模块包会沿用 module.prop 里的固定版本号 / no version passed, the package keeps module.prop's fixed version"
           fi
 
-          # 文件名带上版本号。
+          # Put the version in the file name.
           #
-          # 之前固定叫 droidspaces-lkm-arm64.zip，用户下了好几个版本之后
-          # 本地全叫同一个名字，浏览器只会加 (1)(2) 后缀，分不清哪个是哪个。
-          # release 页面上也一样：两个 release 的资产名完全相同。
+          # It used to be droidspaces-lkm-arm64.zip every time; after a few downloads
+          # the local copies all had one name, only told apart by (1)(2) suffixes.
+          # Same on the release page: two releases had identical asset names.
           #
           # The filename carries the version. The old fixed name made every
           # downloaded version look identical locally (browsers just add
           # (1)(2)) and gave two releases identical asset names.
           #
-          # 没传 version 时保持旧名（ci.yml 那种只验证编译的路径）。
+          # Keep the old name when no version is passed (the compile-only path of ci.yml).
           # Without a version the old name stays (the compile-only CI path).
           VERSUF=""
           if [ -n "${{ inputs.version }}" ]; then
@@ -432,9 +432,9 @@ jobs:
           fi
           echo "包名后缀 / name suffix: [${VERSUF}]"
 
-          # 体积门槛：单个 KMI 的**压缩包** ≤ 2 MB，合并包 ≤ 15 MB。
-          # 未 strip 或误带 dbg 副本时这里直接红，而不是事后才发现。
-          # 未压缩的 .ko 总和只打印做参考（9 个模块约 2.7-3.6 MB/KMI）。
+          # Size limits: each per-KMI **zip** <= 2 MB, combined package <= 15 MB.
+          # Unstripped or stray dbg copies fail here instead of being found later.
+          # The uncompressed .ko total is printed for reference only (9 modules, about 2.7-3.6 MB/KMI).
           #
           # Size gates: one KMI's compressed package ≤ 2 MB, the combined
           # package ≤ 15 MB. The uncompressed .ko total is printed for
@@ -458,7 +458,7 @@ jobs:
           done
           [ "$_fail" -eq 0 ] || exit 1
 
-          # 主包：全 KMI 合并包，开机按 osrelease 自动选。
+          # Main package: all KMIs combined, picked by osrelease at boot.
           #
           # The main package: one combined package for every KMI, selected at
           # boot from osrelease.
@@ -467,8 +467,8 @@ jobs:
           echo "=== 主包内容 / main package contents ==="
           unzip -l "$MAIN_ZIP"
 
-          # 每个模块再来一个全 KMI zip，方便不用 KernelSU 模块、直接手动
-          # insmod 的人取用。它们和主包一样进 dist，release.yml 会一并上传。
+          # Also one all-KMI zip per module, for people who insmod by hand
+          # without the KernelSU module. They go into dist like the main package and release.yml uploads them.
           #
           # One all-KMI zip per module for manual insmod users. They land in
           # dist like the main package and release.yml uploads them too.
@@ -489,8 +489,8 @@ jobs:
           echo "=== 最终 dist / final dist ==="
           ls -lh dist/
 
-      # 最终产物按模块拆成 artifact，不再有 droidspaces-lkm-dist。
-      # 元数据与源码快照单独一个 artifact，主包只放真正要装的那个 zip。
+      # Final outputs are split into per-module artifacts; droidspaces-lkm-dist no longer exists.
+      # Metadata and source snapshot get their own artifact; the main one holds only the installable zip.
       #
       # One artifact per module instead of droidspaces-lkm-dist. Metadata and
       # the source snapshot live in their own artifact; the main one holds only

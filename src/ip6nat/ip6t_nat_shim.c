@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * ip6t_nat_shim.c - 用运行时地址调用内核未导出的 9 个函数。
+ * ip6t_nat_shim.c - call 9 unexported kernel functions through runtime addresses.
  *
- * 地址由加载脚本从 /proc/kallsyms 读出后作为模块参数传入（KASLR 每次开机变化）。
- * 所有 wrapper 标 __nocfi，避免 KCFI 对间接调用做类型校验。
- * 地址为 0 时返回优雅失败值，不会跳转到 0。
+ * The load script reads the addresses from /proc/kallsyms and passes them as module parameters (KASLR changes each boot).
+ * All wrappers are __nocfi so KCFI does not type check the indirect calls.
+ * With address 0 they return a graceful failure value and never jump to 0.
  */
 
 #include <linux/version.h>
@@ -44,9 +44,9 @@ module_param_named(addr_nf_nat_ipv6_unregister_fn, a_nat_unreg_fn, ulong, 0444);
 static bool nat_warned;
 
 /*
- * 自解析: 参数没给地址时，模块自己在 init 里从内核 kallsyms 表查。
- * 不读 /proc/kallsyms（kptr_restrict=2 时内核态读也是 0），
- * 而是用 KallRecon 恢复内核自己的 kallsyms_lookup_name 再按名字查。
+ * Self-resolution: without an address parameter the module looks it up in the kernel kallsyms table in init.
+ * It does not read /proc/kallsyms (with kptr_restrict=2 even kernel-side reads give 0);
+ * it recovers the kernel's kallsyms_lookup_name with KallRecon and looks up by name.
  */
 #ifdef DROID_COMPONENT_BUILD
 /* Called from the non-__init component init when merged into droidspaces_core. */
@@ -58,7 +58,7 @@ int __init droid_nat_shim_resolve(void)
 	static const struct {
 		const char *name;
 		unsigned long *slot;
-		bool req;	/* 缺了就不能工作的符号 */
+		bool req;	/* symbols without which it cannot work */
 	} syms[] = {
 		{ "ip6t_alloc_initial_table",  &a_alloc_initial_table, true  },
 		{ "ip6t_register_table",       &a_register_table,      true  },
@@ -73,10 +73,10 @@ int __init droid_nat_shim_resolve(void)
 	int i, miss = 0, hard = 0, hk_ret;
 
 	/*
-	 * 无解析器：hk_resolve 会先遍历 kallsyms，再退到对符号下一次一次性
-	 * kprobe。不再依赖 KallRecon 的 klp 指针。
-	 * droidspaces_core 已在入口统一初始化 hk；重复调用会拿到 -EALREADY
-	 * （旧版 hk 在 resolve=NULL 时返回 0），两者都算就绪。
+	 * No resolver: hk_resolve walks kallsyms first, then falls back to a one-shot
+	 * kprobe on the symbol. No dependency on KallRecon's klp pointer any more.
+	 * droidspaces_core already initialised hk at its entry; calling again returns -EALREADY
+	 * (older hk returned 0 with resolve=NULL); both count as ready.
 	 *
 	 * No resolver: hk_resolve walks kallsyms and falls back to a one-shot
 	 * kprobe on the symbol, so the KallRecon klp pointer is no longer needed.
@@ -124,15 +124,15 @@ void *__nocfi droid_nat_ip6t_alloc_initial_table(const struct xt_table *t)
 }
 
 /*
- * ip6t_register_table 的形状在两个区间不同:
+ * The shape of ip6t_register_table differs between two version ranges:
  *
  *   <=5.10: int ip6t_register_table(net, table, repl, ops,
  *                                   struct xt_table **res)
  *   5.15+ : int ip6t_register_table(net, table, repl, ops)
  *
- * core.c 用 #if 分别调用正确的形状, 所以这里的定义也只保留当前内核需要
- * 的那一个 —— 上面的 #define 已把内核头的声明改成这个名字, 定义必须和它
- * 完全一致, 否则宏展开处直接类型不符。
+ * core.c calls the right shape via #if, so only the definition the current kernel needs
+ * is kept here: the #define above renamed the kernel header's declaration, and the definition must
+ * match it exactly or the macro expansion is a type mismatch.
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 int __nocfi droid_nat_ip6t_register_table(struct net *net,
@@ -175,10 +175,10 @@ int __nocfi droid_nat_ip6t_register_table(struct net *net,
 #endif
 
 /*
- * ip6t_unregister_table_exit 的参数也变了:
+ * The argument of ip6t_unregister_table_exit changed too:
  *   <=5.10: (struct net *, struct xt_table *)
  *   5.15+ : (struct net *, const char *)
- * 老内核上 core.c 传的是 name, 这里查成 table 再调。
+ * on old kernels core.c passes a name, looked up into a table here before calling.
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 void __nocfi droid_nat_ip6t_unregister_table_exit(struct net *net,
@@ -212,8 +212,8 @@ void __nocfi droid_nat_ip6t_unregister_table_exit(struct net *net,
 }
 
 /*
- * 5.10 专用: core.c 已经拿着 xt_table* 时直接走这个, 不再按 name 查找。
- * 名字不带 ip6t_ 前缀, 所以不受 #define 影响, 也就没有声明冲突。
+ * 5.10 only: when core.c already holds the xt_table*, use this instead of looking up by name.
+ * The name has no ip6t_ prefix, so no #define applies and no declaration clashes.
  */
 void __nocfi droid_nat_ip6t_unregister_table_exit_tbl(struct net *net,
 						      struct xt_table *table)
@@ -234,9 +234,9 @@ void __nocfi droid_nat_ip6t_unregister_table_exit_tbl(struct net *net,
 #endif
 
 /*
- * ip6t_do_table 的签名随内核版本变化。上面 #define 已把内核头里的声明改名到
- * droid_nat_ip6t_do_table, 所以这里的定义必须和**当前内核**的签名完全一致,
- * 否则编译器会在宏展开处报类型不匹配。
+ * The signature of ip6t_do_table varies by kernel version. The #define above renamed the header declaration to
+ * droid_nat_ip6t_do_table, so this definition must match the **current kernel's** signature exactly,
+ * or the compiler reports a type mismatch at the macro expansion.
  *
  *   6.1+  : (void *priv, struct sk_buff *skb, const struct nf_hook_state *state)
  *   <=5.15: (struct sk_buff *skb, const struct nf_hook_state *state,
@@ -250,7 +250,7 @@ unsigned int __nocfi droid_nat_ip6t_do_table(void *priv, struct sk_buff *skb,
 
 	if (unlikely(!fn)) {
 		nat_warn_once("ip6t_do_table");
-		return NF_ACCEPT;	/* 无法处理时放行，不丢包 */
+		return NF_ACCEPT;	/* cannot handle: accept, do not drop */
 	}
 	return fn(priv, skb, state);
 }
@@ -269,17 +269,17 @@ unsigned int __nocfi droid_nat_ip6t_do_table(struct sk_buff *skb,
 }
 
 /*
- * 老内核上 nf_hookfn 已经是 (void *priv, skb, state), 但真实 ip6t_do_table
- * 要的是 (skb, state, table)。priv 里放的就是那个 xt_table, 取出来传下去。
+ * On old kernels nf_hookfn is already (void *priv, skb, state), but the real ip6t_do_table
+ * wants (skb, state, table). priv holds that xt_table; take it out and pass it on.
  *
- * 这段必须留在 #else 里: 新版内核的 droid_nat_ip6t_do_table 是
- * (priv, skb, state), 在这里按 (skb, state, table) 调用会直接类型不符。
+ * This must stay inside #else: on new kernels droid_nat_ip6t_do_table is
+ * (priv, skb, state) and calling it as (skb, state, table) here is a type mismatch.
  */
 unsigned int __nocfi droid_nat_ip6t_do_table_legacy(void *priv,
 						    struct sk_buff *skb,
 						    const struct nf_hook_state *state)
 {
-	/* a_do_table 是 unsigned long 形态的运行时地址, 先转成函数指针 */
+	/* a_do_table is a runtime address as unsigned long; convert to a function pointer first */
 	unsigned int (*fn)(struct sk_buff *, const struct nf_hook_state *,
 	                   struct xt_table *) =
 		(unsigned int (*)(struct sk_buff *,
@@ -295,9 +295,9 @@ unsigned int __nocfi droid_nat_ip6t_do_table_legacy(void *priv,
 #endif
 
 /*
- * xt_find_table 同样是 5.15 才有的对外符号 (5.10 只有 xt_find_table_lock,
- * 且未导出)。5.10 上 core.c 直接从 net->ipv6.ip6table_nat 取表, 不用这个
- * shim —— 连带 unregister 的 5.10 分支也改成读那个字段。
+ * xt_find_table is also an external symbol only since 5.15 (5.10 has just xt_find_table_lock,
+ * not exported). On 5.10 core.c takes the table from net->ipv6.ip6table_nat and does not use this
+ * shim; the 5.10 branch of unregister reads that field too.
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 struct xt_table *__nocfi droid_nat_xt_find_table(struct net *net, u8 af,
@@ -314,10 +314,10 @@ struct xt_table *__nocfi droid_nat_xt_find_table(struct net *net, u8 af,
 #endif
 
 /*
- * 5.10 完全没有 xt_register_template 这一对 API (内核在 5.15 才引入
- * template 机制), 它的头文件里也就没有声明 —— 于是 typeof(&xt_...)
- * 在这里无法成立。core.c 对应位置用 #if 走了 init_net 直建表的老路径,
- * 所以这段只在 5.15+ 参与编译。
+ * 5.10 has no xt_register_template API pair at all (the template mechanism came in 5.15),
+ * so its headers declare nothing and typeof(&xt_...)
+ * cannot work here. core.c takes the old path of building the table in init_net via #if,
+ * so this part is compiled only on 5.15+.
  */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 int __nocfi droid_nat_xt_register_template(const struct xt_table *t,

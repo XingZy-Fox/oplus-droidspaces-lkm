@@ -17,21 +17,21 @@
 #include <net/netfilter/nf_nat.h>
 
 /*
- * 老内核(5.10/5.15)的头文件里没有 xt_find_table 的对外声明, 调用它会被判为
- * 隐式声明并因 -Werror 中断。这里补一条: 此时内核头已 include 完毕, u8 等
- * 类型都已可用。__nocfi 必须和 shim.c 里的定义保持一致, 否则类型不符。
+ * Headers of old kernels (5.10/5.15) have no public declaration of xt_find_table, so calling it is
+ * an implicit declaration and fails with -Werror. Declare it here: all kernel headers are included by now and u8 etc.
+ * are available. __nocfi must match the definition in shim.c, or the types differ.
  */
 extern struct xt_table *__nocfi droid_nat_xt_find_table(struct net *net, u8 af,
                                                         const char *name);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
-/* 5.10 专用: 直接接受 xt_table* 的注销入口 */
+/* 5.10 only: unregister entry that takes an xt_table* directly */
 extern void __nocfi droid_nat_ip6t_unregister_table_exit_tbl(
                                 struct net *net, struct xt_table *table);
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
-/* 老内核的 hook 入口: priv 里带着 xt_table, 转交给老签名的 do_table */
+/* hook entry for old kernels: priv carries the xt_table, forwarded to the old-signature do_table */
 extern unsigned int __nocfi droid_nat_ip6t_do_table_legacy(
                                 void *priv, struct sk_buff *skb,
                                 const struct nf_hook_state *state);
@@ -54,20 +54,20 @@ static const struct xt_table nf_nat_ipv6_table = {
 };
 
 /*
- * ip6t_do_table 的签名在 6.1 变了:
+ * The signature of ip6t_do_table changed in 6.1:
  *
- *   5.15 及更早: unsigned int ip6t_do_table(struct sk_buff *skb,
+ *   5.15 and earlier: unsigned int ip6t_do_table(struct sk_buff *skb,
  *                                          const struct nf_hook_state *state,
  *                                          struct xt_table *table)
- *   6.1 及更新:  unsigned int ip6t_do_table(void *priv, struct sk_buff *skb,
+ *   6.1 and newer:    unsigned int ip6t_do_table(void *priv, struct sk_buff *skb,
  *                                          const struct nf_hook_state *state)
  *
- * 而 nf_hookfn 本身在 5.15 就已经是 (void *priv, sk_buff*, state*) 了。
- * 直接把它当 .hook 赋进去, 老内核上是把 3 参数函数指针塞进 3 参数的槽,
- * 类型对不上 (老内核的第三个参数是 xt_table*, 不是 nf_hook_state*)。
+ * while nf_hookfn has been (void *priv, sk_buff*, state*) since 5.15.
+ * Assigning it directly to .hook on old kernels puts a 3-argument pointer into a 3-argument slot
+ * with mismatched types (the old third argument is xt_table*, not nf_hook_state*).
  *
- * 这里用一个薄 wrapper 把两边接起来: 新版直接转发; 老版从 priv 取回
- * xt_table, 再按老签名调用。
+ * A thin wrapper connects the two: new versions forward directly; old ones take
+ * xt_table back from priv and call with the old signature.
  */
 static unsigned int __nocfi droid_nat_hook_entry(void *priv,
                                                  struct sk_buff *skb,
@@ -117,8 +117,8 @@ static int ip6t_nat_register_lookups(struct net *net)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 	table = xt_find_table(net, NFPROTO_IPV6, "nat");
 #else
-	/* 5.10 没有 xt_find_table 这个对外符号; 内核自己把注册出来的表存
-	 * 在 net->ipv6.ip6table_nat 里, 直接取即可。 */
+	/* 5.10 has no external symbol xt_find_table; the kernel keeps the registered table
+	 * in net->ipv6.ip6table_nat, so just take it. */
 	table = net->ipv6.ip6table_nat;
 #endif
 	if (WARN_ON_ONCE(!table))
@@ -171,8 +171,8 @@ static int ip6table_nat_table_init(struct net *net)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 	ret = ip6t_register_table(net, &nf_nat_ipv6_table, repl, NULL);
 #else
-	/* 5.10 的 ip6t_register_table 多一个输出参数, 注册出来的表要存回
-	 * net->ipv6.ip6table_nat —— 后面的 lookups 和 exit 都靠它找回表。 */
+	/* ip6t_register_table on 5.10 has one more output argument; the registered table must be stored back into
+	 * net->ipv6.ip6table_nat: later lookups and exit rely on it to find the table. */
 	if (net->ipv6.ip6table_nat) {
 		kfree(repl);
 		return 0;
@@ -187,8 +187,8 @@ static int ip6table_nat_table_init(struct net *net)
 
 	ret = ip6t_nat_register_lookups(net);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
-	/* 5.10 的 ip6t_unregister_table_exit 收的是 xt_table*, 而且
-	 * #define 已把调用改名为 shim, 所以直接按该形状传表指针。 */
+	/* ip6t_unregister_table_exit on 5.10 takes an xt_table*, and the
+	 * #define renamed the call to the shim, so pass the table pointer in that shape. */
 	if (ret < 0 && net->ipv6.ip6table_nat)
 		droid_nat_ip6t_unregister_table_exit_tbl(net,
 						net->ipv6.ip6table_nat);
@@ -250,14 +250,14 @@ static int __init ip6table_nat_init(void)
 		return ret;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
-	/* 5.15+ 用 template 机制: 注册一个"表模板", 每个 netns 创建时由
-	 * ip6table_nat_table_init 生成实际的 xt_table。 */
+	/* 5.15+ uses templates: register a "table template"; for each netns
+	 * ip6table_nat_table_init builds the actual xt_table. */
 	ret = xt_register_template(&nf_nat_ipv6_table,
 				   ip6table_nat_table_init);
 	if (ret)
 		unregister_pernet_subsys(&ip6table_nat_net_ops);
 #else
-	/* 5.10 没有 xt_register_template, 只在 init_net 上建一次表。 */
+	/* 5.10 has no xt_register_template; build the table once in init_net only. */
 	ret = ip6table_nat_table_init(&init_net);
 	if (ret)
 		unregister_pernet_subsys(&ip6table_nat_net_ops);

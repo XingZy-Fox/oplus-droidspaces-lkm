@@ -1,4 +1,3 @@
-/* Public Domain since creation (AI-generated; no copyright subsists; not CC0). */
 #ifndef _LKM4CTR_DIAGFS_H
 #define _LKM4CTR_DIAGFS_H
 

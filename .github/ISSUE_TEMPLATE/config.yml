@@ -1,8 +1,8 @@
-# Issue 模板选择页的配置
+# Configuration of the issue template chooser
 #
-# GitHub 的这个页面没有 i18n 机制：name / description 对所有访客渲染同一份，
-# 不按 locale 分发。所以这里两个名字并列，模板本身拆成两份
-# （bug_report.yml 英文、bug_report.zh-CN.yml 中文），由用户自己选。
+# This GitHub page has no i18n: name / description render the same for every visitor
+# regardless of locale. So both names are listed side by side and the template is split in two
+# (bug_report.yml English, bug_report.zh-CN.yml Chinese) for the user to pick.
 
 blank_issues_enabled: false
 

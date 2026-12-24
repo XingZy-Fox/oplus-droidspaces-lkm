@@ -101,7 +101,7 @@ OTA 存活。
 
 ## 实测
 
-OPPO PHZ110，MediaTek MT6989，`mali_kbase_mt6989_r44`，Android 17，内核
+`mali_kbase_mt6989_r44`，Android 17，内核
 6.1.157，Droidspaces 7.2.0。在容器内运行 `test/kbase_ctx_test.c`：
 
 | 状态 | VERSION_CHECK | SET_FLAGS | `dmesg` |
@@ -228,7 +228,7 @@ Mali 无关的 `find_get_pid(nr)` 会被改写成「调用者自己的 group lea
 
 ### 只在一台设备验证
 
-所有数据来自 OPPO PHZ110 / MT6989 / `6.1.157-android14-11`，驱动
+所有数据来自 kernel `6.1.157-android14-11`，驱动
 `mali_kbase_mt6989_r44`。其他厂商的 Mali 驱动、其他内核、编进内核的配置都未验证。
 
 ## ioctl 编号

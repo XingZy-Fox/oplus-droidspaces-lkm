@@ -1,14 +1,14 @@
 name: Release
 run-name: Release ${{ inputs.tag || github.ref_name }}
 
-# 真发布：只有打 tag 才会走到这里。
+# Real release: only a tag gets here.
 #
-# 当前阶段**只发 pre-release**（GitHub 上的 Pre-release 标记），因为还没有
-# 一个经过完整真机回归的正式版本。等正式版准备好了，把下面 gh release
-# create 的 --prerelease 去掉即可。
+# At this stage **only pre-releases** are published (GitHub's Pre-release flag), since there is no
+# release that has passed full hardware regression yet. Once one is ready, remove --prerelease
+# from the gh release create below.
 #
-# 与 ci.yml 的区别：ci 只编译验证、产物留 artifact；这里会创建 GitHub
-# Release 并上传 .ko / 模块 zip / 源码快照。
+# Difference from ci.yml: ci only verifies the build and keeps artifacts; this creates a GitHub
+# Release and uploads the .ko files, module zips and source snapshot.
 #
 # Real release: only a tag reaches this workflow.
 #
@@ -43,8 +43,8 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       package: true
-      # 把 tag 写进模块包的 module.prop，否则所有版本都报同一个固定号，
-      # 用户贴日志时无法区分装的是哪个构建（issue #2 就这么被带偏过）
+      # Write the tag into the package's module.prop, otherwise every version reports the same fixed number
+      # and user logs cannot tell the builds apart (issue #2 was misled this way)
       # Write the tag into the packaged module.prop; otherwise every version
       # reports the same fixed number and users cannot tell builds apart in
       # logs (that is how issue #2 was misled).
@@ -59,8 +59,8 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Download the module package
-        # 主产物 artifact 就是打包好的模块目录（module.prop、脚本、ko/），
-        # 不是外层 zip；下面按发布 tag 重新压成可刷入的 zip。
+        # The main artifact is the packaged module directory (module.prop, scripts, ko/),
+        # not an outer zip; it is zipped again below under the release tag, ready to flash.
         #
         # The main artifact is the packaged module directory (module.prop,
         # scripts, ko/), not a zip around it; the next step zips it for release.
@@ -102,10 +102,10 @@ jobs:
           sh scripts/release_notes.sh dist > notes.md
           cat notes.md
 
-          # --prerelease 是当前阶段的硬性要求：还没有经过完整真机回归的
-          # 正式版本，任何发布都只能是预览版。
-          # 标题只写 tag（与 zram-lkm 一致）：KernelSU 的更新弹窗显示的是
-          # update.json 的 changelog，Release 标题不参与更新判断，保持简洁。
+          # --prerelease is mandatory at this stage: no release has passed full hardware
+          # regression, so every release can only be a preview.
+          # The title is just the tag (as in zram-lkm): KernelSU's update dialog shows the changelog from
+          # update.json and the Release title plays no part, so keep it short.
           #
           # --prerelease is required for now: no build has passed a full
           # on-device regression, so every release is a preview. The title is
@@ -120,21 +120,21 @@ jobs:
             dist/droidspaces-lkm-arm64*.zip dist/source-*.tar.gz
 
   # ---------------------------------------------------------------------------
-  # 发布后同步 update.json 与 docs/CHANGELOG-latest.md
+  # After release, sync update.json and docs/CHANGELOG-latest.md
   #
-  # 这两样是 KernelSU 更新弹窗实际读的东西（GitHub Release 正文它不看）：
-  #   update.json 的 versionCode 决定「要不要提示更新」
-  #   update.json 的 changelog  决定弹窗里显示什么
+  # These two are what KernelSU's update dialog actually reads (it ignores the GitHub Release body):
+  #     versionCode in update.json decides whether to offer an update
+  #     changelog in update.json decides what the dialog shows
   #
-  # 手工维护出过两次错：
-  #   1. versionCode 写成 10 位（2026111700），而包里是 12 位（202611170004）。
-  #      数值比较下 20 亿 < 2026 亿，KernelSU 永远判定已是最新，用户收不到更新。
-  #   2. changelog 指向整个 CHANGELOG.md（64 KB 全部历史），弹窗里是一堵墙。
+  # Manual maintenance went wrong twice:
+  #     1. versionCode written with 10 digits (2026111700) while the package had 12 (202611170004).
+  #           Numerically 2 billion < 202 billion, so KernelSU always saw "up to date" and users got nothing.
+  #     2. changelog pointed at the whole CHANGELOG.md (64 KB of history), a wall of text in the dialog.
   #
-  # 所以改成从构建产物里取 versionCode（dist/version-code.txt，由 build.yml
-  # 写包时一并落盘，与包内完全一致），从 CHANGELOG 里切当前版本那一段。
+  # So versionCode now comes from the build output (dist/version-code.txt, written by build.yml
+  # when packaging, identical to the one inside) and the current section is cut from the CHANGELOG.
   #
-  # 提交带 [skip ci]，避免又触发一轮 CI。
+  # The commit carries [skip ci] to avoid triggering another CI run.
   #
   # Sync update.json and docs/CHANGELOG-latest.md after publishing.
   #

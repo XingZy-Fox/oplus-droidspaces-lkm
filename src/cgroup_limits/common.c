@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * droid_lkm_pids / droid_lkm_cpu 的公共基础设施实现。
- * 见 common.h 里的说明。
+ * Implementation of the shared infrastructure of droid_lkm_pids / droid_lkm_cpu.
+ * See common.h.
  */
 
 #include <linux/kernel.h>
@@ -27,14 +27,14 @@ bool ctl_is_kptr(unsigned long v)
 {
 	if (!v)
 		return false;
-	/* arm64 内核虚拟地址最高 16 位全 1 */
+	/* the top 16 bits of an arm64 kernel virtual address are all 1 */
 	return (v & 0xffff000000000000UL) == 0xffff000000000000UL;
 }
 
-/* ------------------------------------------------ 可选 kprobe ---
+/* ------------------------------------------------ optional kprobe ---
  *
- * 见 common.h 的说明。四个函数指针都是运行时解析的，解析不到就是 NULL，
- * 包装返回 -ENOSYS / 直接返回，调用方按 best-effort 跳过。
+ * See common.h. All four function pointers are resolved at runtime and are NULL if not found;
+ * the wrappers then return -ENOSYS or just return, and callers skip on a best-effort basis.
  */
 static int (*ctl_reg_kprobe)(struct kprobe *p);
 static void (*ctl_unreg_kprobe)(struct kprobe *p);
@@ -51,9 +51,9 @@ static void ctl_probe_resolve(void)
 	ctl_probe_tried = true;
 
 	/*
-	 * 函数地址走 hk_resolve：它自带三条解析路径（消费者回调 →
-	 * kallsyms 遍历 → 一次性 kprobe）。数据锚点走 hk_resolve_data，
-	 * 它不跟跳板（见 ctl_anchors_resolve）。
+	 * Function addresses use hk_resolve, which has three lookup paths (consumer callback,
+	 * kallsyms walk, one-shot kprobe). Data anchors use hk_resolve_data,
+	 * which does not follow trampolines (see ctl_anchors_resolve).
 	 *
 	 * Function addresses go through hk_resolve (three resolution paths);
 	 * data anchors go through hk_resolve_data, which does not follow
@@ -107,7 +107,7 @@ int __nocfi ctl_anchors_resolve(struct ctl_anchors *a)
 		return -EINVAL;
 
 	/*
-	 * 数据地址不能跟着跳板解析，所以走 hk_resolve_data。
+	 * Data addresses must not be resolved by following trampolines, so use hk_resolve_data.
 	 * Data addresses must not follow stubs, hence hk_resolve_data.
 	 */
 	a->subsys = hk_resolve_data("cgroup_subsys");
@@ -129,8 +129,8 @@ int __nocfi ctl_subsys_count(unsigned long subsys)
 		return -1;
 
 	/*
-	 * cgroup_subsys[] 末尾是空的，但有些内核会留 padding 或者空隙，
-	 * 所以除了读得到，还要判它像个内核指针 —— 否则会把垃圾算成控制器。
+	 * The tail of cgroup_subsys[] is empty, but some kernels leave padding or gaps,
+	 * so besides being readable it must look like a kernel pointer, or garbage is counted as a controller.
 	 */
 	for (i = 0; i < 64; i++) {
 		if (!ctl_read_ptr(subsys + (unsigned long)i * 8, &v))
@@ -176,7 +176,7 @@ int __nocfi ctl_layout_probe(struct ctl_layout *out, const char *warn_tag)
 	out->task_cgroups_off = offsetof(struct task_struct, cgroups);
 	out->kn_priv_off = offsetof(struct kernfs_node, priv);
 
-	/* 校验 1：init_css_set.dfl_cgrp 必须等于 &cgrp_dfl_root.cgrp */
+	/* Check 1: init_css_set.dfl_cgrp must equal &cgrp_dfl_root.cgrp */
 	expect_root = a.dfl_root + offsetof(struct cgroup_root, cgrp);
 	off = out->css_dfl_cgrp_off;
 	if (!ctl_read_ptr(a.init_css + off, &v) || v != expect_root) {
@@ -188,7 +188,7 @@ int __nocfi ctl_layout_probe(struct ctl_layout *out, const char *warn_tag)
 	}
 	out->css_verified = true;
 
-	/* 校验 2：init_task.cgroups 必须等于 &init_css_set */
+	/* Check 2: init_task.cgroups must equal &init_css_set */
 	off = out->task_cgroups_off;
 	if (!ctl_read_ptr(a.init_task + off, &v) || v != a.init_css) {
 		pr_warn("[%s] task_struct.cgroups unverified: off=%lu "

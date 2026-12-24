@@ -1,17 +1,17 @@
 #!/bin/bash
-# 在 DDK 容器里为本 KMI 构建全部模块。
+# Build all modules for this KMI inside the DDK container.
 #
-# 核心原则: 每个 KMI 用**它自己内核树里的**驱动源码。
+# Core rule: every KMI uses driver sources from **its own kernel tree**.
 #
-#   vkms 是内核树里的普通驱动文件, macvlan 从内核树复制后并入 core, API 随内核版本变化
-#   (net_device 的字段、drm_gem_shmem 的接口、drmm_ 系列的引入时间...)。
-#   拿 6.1 的副本去编 5.10 必然缺字段。DDK 的 kdir 是完整内核源码树,
-#   直接用它 drivers/ 下的源码, 天然匹配该版本。
+#     vkms is an ordinary in-tree driver and macvlan is copied from the tree into core; APIs change between versions
+#     (net_device fields, drm_gem_shmem interfaces, when the drmm_ family appeared...).
+#     Building 5.10 against a 6.1 copy is bound to miss fields. The DDK kdir is a full kernel source tree,
+#     so using its drivers/ sources naturally matches the version.
 #
-#   droidspaces_core / ip6nat / devtmpfs / cgroup 组件是我们自己的
-#   实现(内核里没有可对应的独立驱动), 跨版本失败可以接受, 记 warning 继续。
+#     The droidspaces_core / ip6nat / devtmpfs / cgroup components are our own
+#     implementations (no matching standalone driver in the kernel); cross-version failures are acceptable: warn and continue.
 #
-# 用法: build_modules.sh <KMI> <KDIR> <WORKSPACE> <OUT>
+# Usage: build_modules.sh <KMI> <KDIR> <WORKSPACE> <OUT>
 set -uo pipefail
 
 KMI="${1:?KMI}"
@@ -23,17 +23,17 @@ NPROC="$(nproc 2>/dev/null || echo 4)"
 mkdir -p "$OUT"
 FAILED=()
 
-# 构建期文案目录。i18n.sh 之后所有输出按 LKM4CTR_LANG / LANG 选语言，
-# 默认英文。里面的句子是 printf 格式串，变量在调用点替换。
-# $WS 在上面的 $3 已经赋值，直接用；从 $0 推路径在符号链接下会错。
+# Build-time message directory. After i18n.sh all output follows LKM4CTR_LANG / LANG,
+# English by default. The sentences are printf format strings; variables are substituted at the call site.
+# $WS was assigned from $3 above, use it directly; deriving the path from $0 is wrong under symlinks.
 [ -f "$WS/scripts/i18n.sh" ] && . "$WS/scripts/i18n.sh"
 
 log() { echo ">>> $*"; }
 warn() { echo "::warning::$*"; FAILED+=("$*"); }
 
-# hk 引擎是公共源码（仓库里只维护 src/hk/ 一份），但 kbuild 的 M= 编译
-# 只接受模块目录内的对象，不能引用 ../*.o。所以编译前把源码复制进模块
-# 目录，构建结束随 .o 清理一起删掉（见 .gitignore）。
+# The hk engine is shared source (the repository keeps only src/hk/), but a kbuild M= build
+# only accepts objects inside the module directory and cannot reference ../*.o. So the sources are copied into the module
+# directory before building and removed with the .o cleanup afterwards (see .gitignore).
 stage_common() {
     local src="$1"
     rm -rf "$src/hk"
@@ -42,13 +42,13 @@ stage_common() {
 
 
 # ---------------------------------------------------------------------------
-# 符号类型自检：模块内定义为 OBJECT（数据）的符号，不能被 CALL26（函数调用）引用
+# Symbol type self-check: a symbol defined as OBJECT (data) in the module must not be referenced by CALL26 (function call)
 #
-# 这是 v0.1.15 那个 panic 的特征：kallrecon_klp 其实是函数指针变量，
-# common.c 里写成了函数。符号名相同所以链接过得去，但运行时是跳到那个
-# 数据变量的地址执行，写坏内核内存，几十毫秒后在完全无关的路径上崩。
+# This is the signature of the v0.1.15 panic: kallrecon_klp is really a function pointer variable,
+# but common.c declared it as a function. Same name, so linking succeeds, but at runtime execution jumps to
+# the address of that data variable, corrupts kernel memory and crashes tens of ms later on an unrelated path.
 #
-# 静态类型检查跨编译单元看不到这种错，只有看最终产物的重定位类型才能发现。
+# Static type checks cannot see this across translation units; only the relocation types of the final artifact reveal it.
 # ---------------------------------------------------------------------------
 reloc_audit() {
     local ko="$1" objf callf bad
@@ -68,7 +68,7 @@ reloc_audit() {
 }
 
 
-# DDK 的 kdir 可能只有 vmlinux/symvers, 源码在别处; 两个位置都试
+# The DDK kdir may hold only vmlinux/symvers with sources elsewhere; try both places
 KSRC=""
 for c in "$KDIR" "$KDIR/../src" "/opt/ddk/src/$KMI" "/opt/ddk/kernel/$KMI"; do
     if [ -d "$c/drivers/gpu/drm" ] || [ -d "$c/drivers/net" ]; then
@@ -80,26 +80,26 @@ log "KMI=$KMI"
 log "KDIR=$KDIR"
 
 # ---------------------------------------------------------------------------
-# 栈保护 guard 模式：必须和目标内核一致，否则模块根本装不上
+# Stack protector guard mode: must match the target kernel, or the module will not load at all
 #
-# arm64 有两种模式：
-#   CONFIG_STACKPROTECTOR_PER_TASK=y  金丝雀放在 task_struct 里，用
-#                                      sp_el0+offset 相对寻址，**不需要**任何
-#                                      全局符号。
-#   否则                              模块引用全局的 __stack_chk_guard。
+# arm64 has two modes:
+#     CONFIG_STACKPROTECTOR_PER_TASK=y  the canary lives in task_struct, addressed
+#                                                                           relative to sp_el0+offset, and **needs no**
+#                                                                           global symbol.
+#     otherwise                          the module references the global __stack_chk_guard.
 #
-# 而 5.10 GKI 的 arch/arm64/kernel/process.c 写得很清楚：
+# arch/arm64/kernel/process.c of 5.10 GKI says it clearly:
 #   #if defined(CONFIG_STACKPROTECTOR) && !defined(CONFIG_STACKPROTECTOR_PER_TASK)
 #   EXPORT_SYMBOL(__stack_chk_guard);
 #   #endif
-# 也就是说真机（PER_TASK=y）**导出的符号表里没有 __stack_chk_guard**。
+# That is, on real devices (PER_TASK=y) **the exported symbols do not include __stack_chk_guard**.
 #
-# DDK 给 5.10 的那棵树如果判定不出 sysreg 支持（老 clang 缺
-# -mstack-protector-guard=sysreg），会退回全局模式，编出来的 .ko 就带着
-# 这个符号，到了真机 insmod 全报 "Unknown symbol __stack_chk_guard"。
+# If the DDK's 5.10 tree cannot detect sysreg support (old clang lacking
+# -mstack-protector-guard=sysreg), it falls back to global mode and the .ko carries
+# this symbol, so on devices every insmod reports "Unknown symbol __stack_chk_guard".
 #
-# 树不是 PER_TASK 模式时，干脆关掉本模块的栈保护：金丝雀没了，但能装。
-# 树是 PER_TASK 模式时保持原样（kbuild 自己会加 sysreg 参数）。
+# When the tree is not in PER_TASK mode, disable the stack protector for this module: no canary, but it loads.
+# In PER_TASK mode leave it as is (kbuild adds the sysreg options itself).
 # ---------------------------------------------------------------------------
 GUARD_CFLAGS=""
 GUARD_MODE="per-task"
@@ -125,7 +125,7 @@ else
     warn "$B_NO_KSRC"
 fi
 
-# 把一组 .c 编成 obj-m := <mod>.o 形式的 Makefile
+# Turn a set of .c files into a Makefile of the form obj-m := <mod>.o
 gen_makefile() {
     local dir="$1" mod="$2" extra_cflags="${3:-}"
     local objs count single
@@ -134,14 +134,14 @@ gen_makefile() {
     single="$(echo "$objs" | awk '{print $1}')"
     {
         echo "obj-m := $mod.o"
-        # 单文件且源码名等于模块名 (macvlan.c → macvlan.o) 时**不能**写
-        # "<mod>-y := <mod>.o": kbuild 会报
+        # For a single source file named like the module (macvlan.c -> macvlan.o) you **must not** write
+        # "<mod>-y := <mod>.o": kbuild reports
         #   Circular <mod>.o <- <mod>.o dependency dropped
-        # 然后 ld 找不到目标文件。这种情况让 kbuild 自己按 <mod>.c 推导即可。
+        # and then ld cannot find the object. Let kbuild derive it from <mod>.c.
         if [ "$count" -gt 1 ]; then
             echo "$mod-y := $objs"
         elif [ "$single" != "$mod.o" ]; then
-            # 多源或文件名与模块名不一致 (vkms_drv.c → vkms.o), 必须显式列出
+            # Multiple sources, or file name differs from module name (vkms_drv.c -> vkms.o): list explicitly
             echo "$mod-y := $objs"
         fi
         [ -n "$extra_cflags" ] && echo "ccflags-y += $extra_cflags"
@@ -149,11 +149,11 @@ gen_makefile() {
 }
 
 # ---------------------------------------------------------------------------
-# 2) vkms —— 内核树里的源码 + DRIVER_RENDER 补丁
+# 2) vkms: in-tree sources + DRIVER_RENDER patch
 #
-# 上游 vkms 的 driver_features 没有 DRIVER_RENDER, drm_dev_register() 就
-# 不会分配 render minor, 于是只有 card 没有 /dev/dri/renderD*。而 Wayland
-# 合成器(gbm_create_device + drmOpenRender)要的正是 render node。
+# Upstream vkms has no DRIVER_RENDER in driver_features, so drm_dev_register() does not
+# allocate a render minor: there is a card but no /dev/dri/renderD*. Wayland
+# compositors (gbm_create_device + drmOpenRender) need exactly the render node.
 # ---------------------------------------------------------------------------
 log "=== vkms @ $KMI ==="
 SKIP_VKMS=0
@@ -161,29 +161,29 @@ DST=/tmp/mod-vkms
 rm -rf "$DST"; mkdir -p "$DST"
 if [ -n "$KSRC" ] && [ -d "$KSRC/drivers/gpu/drm/vkms" ]; then
     cp -a "$KSRC/drivers/gpu/drm/vkms/". "$DST/" 2>/dev/null || true
-    # Makefile 由我们生成, 内核树里那份是 obj-$(CONFIG_DRM_VKMS) 形式
+    # We generate the Makefile; the in-tree one has the obj-$(CONFIG_DRM_VKMS) form
     rm -f "$DST/Makefile" "$DST/Kconfig"
 
-    # DRIVER_RENDER 补丁交给独立脚本。内联 heredoc 里的正则很容易
-    # 被 shell 转义吃掉: 之前 [^,换行] 那个字符类被写成真实换行,
-    # 正则失效, 补丁静默没打上, 产物里的 vkms 只建 card 没有 render node。
+    # The DRIVER_RENDER patch lives in a separate script. A regex in an inline heredoc is easily
+    # eaten by shell escaping: the [^,newline] class was once written with a real newline,
+    # the regex broke, the patch silently did not apply and vkms had a card but no render node.
     if ! grep -q 'DRIVER_RENDER' "$DST/vkms_drv.c" 2>/dev/null; then
         if ! python3 "$WS/scripts/patch_vkms_driver_features.py" "$DST/vkms_drv.c"; then
             warn "$(printf "$B_VKMS_DR_PATCH" "$KMI")"
         fi
     fi
-    # 二次确认: 没打上就不出货 —— 没有 DRIVER_RENDER 的 vkms 只能建 card,
-    # 拿不到 render node, 对 Wayland 合成器完全没用
+    # Double check: do not ship if unpatched. vkms without DRIVER_RENDER only creates a card
+    # with no render node and is useless to a Wayland compositor
     if ! grep -q 'DRIVER_RENDER' "$DST/vkms_drv.c" 2>/dev/null; then
         warn "$(printf "$B_VKMS_NO_DR" "$KMI")"
         SKIP_VKMS=1
     fi
 
-    # drm_debugfs_create_files / drm_crtc_add_crc_entry 由
-    # drm-$(CONFIG_DEBUG_FS) 提供。GKI 的 gdefconfig 没打开 DEBUG_FS，
-    # 相当一部分真机是 n —— 那些内核里这两个符号根本不存在，vkms 直接
-    # "Unknown symbol" 装不上（实测 5.10.269-gki）。
-    # 两处都是纯调试功能，去掉不影响 render node。
+    # drm_debugfs_create_files / drm_crtc_add_crc_entry come from
+    # drm-$(CONFIG_DEBUG_FS). The GKI gdefconfig does not enable DEBUG_FS and
+    # many devices have it off; on those kernels the two symbols do not exist and vkms fails with
+    # "Unknown symbol" (seen on 5.10.269-gki).
+    # Both are debug-only features; removing them does not affect the render node.
     if ! python3 "$WS/scripts/patch_vkms_debugfs.py" "$DST"; then
         warn "$(printf "$B_VKMS_DEBUGFS" "$KMI")"
         SKIP_VKMS=1
@@ -206,13 +206,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4) droidspaces_core —— 仓库内组件合并成一个模块
+# 4) droidspaces_core: in-repo components merged into one module
 #
-# 一次装载、一份 hk 引擎、一个 vermagic。组件表：
+# One load, one hk engine, one vermagic. Component table:
 #   lkm4ctr / pids / cpu / uart_guard / devtmpfs / ip6nat / macvlan
-# 每个组件独立 init，失败只降级；component_blacklist=pids,cpu 可在装载时
-# 跳过指定组件。源码平铺到 stage 目录：kbuild 的 M= 只认模块目录内的对象，
-# 头文件里的 -include 也依赖它们与 .c 同目录。
+# Each component initialises independently and only degrades on failure; component_blacklist=pids,cpu
+# skips components at load time. Sources are flattened into the stage directory: kbuild M= only takes objects
+# inside the module directory, and -include also relies on the headers sitting next to the .c files.
 # ---------------------------------------------------------------------------
 log "=== droidspaces_core @ $KMI ==="
 DST=/tmp/mod-core
@@ -224,8 +224,8 @@ for d in core cgroup_limits devtmpfs ip6nat; do
 done
 cp "$WS/src/core/Makefile" "$DST/Makefile"
 cp -r "$WS/src/hk" "$DST/hk"
-# lkm4ctr 的 vendor/ 与 glue/ 整体并入；它自带的 hk 对象不编，
-# glue/hk 用本仓库的 hk 头文件（引擎只有 src/hk 一份）。
+# lkm4ctr's vendor/ and glue/ are merged in as a whole; its own hk objects are not built,
+# glue/hk uses this repository's hk headers (the only engine is src/hk).
 mkdir -p "$DST/lkm4ctr"
 cp -a "$WS/src/native/lkm4ctr/vendor" "$DST/lkm4ctr/"
 cp -a "$WS/src/native/lkm4ctr/glue" "$DST/lkm4ctr/"
@@ -245,8 +245,8 @@ fi
 if make -C "$KDIR" M="$DST" KCFLAGS="$GUARD_CFLAGS" modules -j"$NPROC"; then
     if [ -f "$DST/droidspaces_core.ko" ]; then
         cp "$DST/droidspaces_core.ko" "$OUT/droidspaces_core-$KMI.ko"
-        # 符号类型自检：防止"函数指针变量被误声明成函数"这类
-        # 符号名对得上、运行时语义全错的问题流出去
+        # Symbol type self-check: stops problems such as "function pointer variable declared as a function",
+        # where the name matches but the runtime meaning is completely wrong
         if ! reloc_audit "$OUT/droidspaces_core-$KMI.ko"; then
             warn "$(printf "$B_DLM_AUDIT" "droidspaces_core" "$KMI")"
             rm -f "$OUT/droidspaces_core-$KMI.ko"
@@ -262,21 +262,21 @@ fi
 rm -rf "$DST"
 
 # ---------------------------------------------------------------------------
-# mali_nsfix —— 让 Mali kbase 驱动在 PID namespace 里可用
+# mali_nsfix: make the Mali kbase driver usable inside a PID namespace
 #
-# kbase_create_context() 用 task_struct->tgid（init ns 的值）去 find_get_pid()，
-# 而 find_get_pid → find_vpid 在调用者的 ns 里查；容器内两者不等，查找失败，
-# GPU context 创建被拒（-ESRCH，"Failed to get pid pointer"）。
-# 本模块 kprobe find_get_pid，调用者位于 mali_kbase* 模块内时返回调用者自己的
-# group_leader —— 宿主机进程本来就是这个结果，所以对 Android 是无操作。
+# kbase_create_context() calls find_get_pid() with task_struct->tgid (the init ns value),
+# but find_get_pid -> find_vpid looks it up in the caller's ns; inside a container they differ, lookup fails
+# and GPU context creation is refused (-ESRCH, "Failed to get pid pointer").
+# This module kprobes find_get_pid and, when the caller is inside a mali_kbase* module, returns the caller's own
+# group_leader, which is what host processes get anyway, so it is a no-op for Android.
 #
-# 实验性：只编译，不进完整性断言；编译失败只警告，不阻断发布。
+# Experimental: build only, not part of the completeness assertion; a failure warns without blocking the release.
 # ---------------------------------------------------------------------------
 log "=== mali_nsfix @ $KMI ==="
-# ftrace 后端能否编译进去取决于构建树的 config。DDK 是构建树，设备内核是
-# 厂商自己编的 —— 两者 config 不一定相同，所以这里把实际值打出来。
-# CONFIG_DYNAMIC_FTRACE_WITH_REGS 决定 struct ftrace_regs / ftrace_get_regs
-# 是否存在；没有它整个 ftrace 路径会被 #if 编译掉，只剩 kprobe。
+# Whether the ftrace backend compiles depends on the build tree's config. The DDK is the build tree while the device kernel
+# is built by the vendor; configs may differ, so print the actual values here.
+# CONFIG_DYNAMIC_FTRACE_WITH_REGS decides whether struct ftrace_regs / ftrace_get_regs
+# exist; without it the whole ftrace path is #if'd out and only kprobe remains.
 if [ -f "$KDIR/.config" ]; then
     _ft=$(grep -E '^#? ?CONFIG_(DYNAMIC_FTRACE|DYNAMIC_FTRACE_WITH_REGS|FUNCTION_TRACER|HAVE_DYNAMIC_FTRACE_WITH_REGS)' "$KDIR/.config" 2>/dev/null | tr '\n' ' ')
     log "  ftrace config: ${_ft:-未找到相关项}"
@@ -310,16 +310,16 @@ fi
 
 
 # ---------------------------------------------------------------------------
-# 产物瘦身：只留 -g 去掉的调试信息
+# Slim the artifacts: only drop debug info with -g
 #
-# .ko 体积的大头是 debug_info：实测 devtmpfs_lkm.ko 1,294,032 B -> 186,536 B
-# （-85.6%）。它不是加载所必需的，却让单 KMI 包 8-10 MB、合并包 64.8 MB。
+# Most of a .ko is debug_info: devtmpfs_lkm.ko measured 1,294,032 B -> 186,536 B
+# (-85.6%). Loading does not need it, yet it made per-KMI packages 8-10 MB and the combined one 64.8 MB.
 #
-# 用 -g 而不是 --strip-unneeded：保留 .symtab，后面的符号自检（nm -u）、
-# 重定位审计（readelf -r）和 symcheck 清单都还要用它；两者只差约 3%。
+# Use -g rather than --strip-unneeded: keep .symtab, still needed by the symbol self-check (nm -u),
+# the relocation audit (readelf -r) and the symcheck lists; the difference is about 3%.
 #
-# LKM_KEEP_DBG=1 时另存一份未 strip 的调试副本（扩展名 .ko.debug，
-# 不会被 *.ko 的 glob 和打包的 find -name '*.ko' 捡到）。
+# With LKM_KEEP_DBG=1 an unstripped debug copy is saved too (extension .ko.debug,
+# not matched by the *.ko glob or the packaging find -name '*.ko').
 # ---------------------------------------------------------------------------
 strip_products() {
     local ko tool before after
@@ -347,58 +347,58 @@ strip_products() {
 strip_products
 
 # ---------------------------------------------------------------------------
-# 产物符号自检
+# Artifact symbol self-check
 #
-# 装了才知道缺符号是最贵的失败方式：用户装完只看到一句
-# "unknown symbol in module"，我们这边什么信号都没有。这里把已知在部分
-# 内核上不存在的符号直接查出来，在 CI 就报。
+# Finding a missing symbol only after installation is the costliest failure: the user sees just
+# "unknown symbol in module" and we get no signal at all. So check here for symbols known to be
+# absent on some kernels and report them in CI.
 #
-# 已知清单（按来源分组）：
+# Known list (grouped by origin):
 #
-# A. 内核配置差异（不是裁剪）
-#   __stack_chk_guard      5.10 GKI 是 PER_TASK 模式，全局符号不存在
-#                          -> 构建期用 -fno-stack-protector 规避
-#   cgroup_rm_cftypes      5.10 里存在但没 EXPORT_SYMBOL_GPL（6.1 才加）
-#                          -> cpu_mod/pids_mod 走 cpu_ksym() 运行时解析
-#   drm_crtc_add_crc_entry 属 drm.ko 的模块依赖，加载时序不对就缺
-#                          -> patch_vkms_debugfs.py 去掉调用
+# A. Kernel config differences (not trimming)
+#     __stack_chk_guard      5.10 GKI is in PER_TASK mode, no global symbol
+#                                                   -> avoided at build time with -fno-stack-protector
+#     cgroup_rm_cftypes      exists in 5.10 without EXPORT_SYMBOL_GPL (added in 6.1)
+#                                                   -> cpu_mod/pids_mod resolve it at runtime with cpu_ksym()
+#     drm_crtc_add_crc_entry a module dependency on drm.ko, missing if load order is wrong
+#                                                   -> patch_vkms_debugfs.py removes the call
 #   drmm_crtc_init_with_planes
-#                          6.12 厂商内核（小米系）只裁了较新的 drmm_ 版
-#                          -> 换成签名完全相同的 drm_crtc_init_with_planes
-#                          （两者都 variadic，上游都 EXPORT_SYMBOL）
-#                          实测：K90PM / 一加15 / 6.12.23-android16-5
+#                                                   6.12 vendor kernels (Xiaomi) only trimmed the newer drmm_ variant
+#                                                   -> switch to drm_crtc_init_with_planes, same signature
+#                                                   (both variadic, both EXPORT_SYMBOL upstream)
+#                                                  measured: K90PM / OnePlus 15 / 6.12.23-android16-5
 #
-# B. CONFIG_TRIM_UNUSED_KSYMS 一类（厂商只保留树内模块用到的导出）
-#   以下全部已通过 VNS_OVL_VFS_COMPAT_LIST + shadow_hook_resolve 运行时解析，
-#   或同名转发函数（/glue/vendor_kernel_ovl_vfs_compat.c）处理：
+# B. CONFIG_TRIM_UNUSED_KSYMS kind (vendors keep only exports used by in-tree modules)
+#     All of the following are resolved at runtime via VNS_OVL_VFS_COMPAT_LIST + shadow_hook_resolve
+#     or same-name forwarding functions (/glue/vendor_kernel_ovl_vfs_compat.c):
 #
 #   file_remove_privs / seq_escape_mem / kill_pid
-#       来自 vendored overlayfs 与 diag 路径。实测 Meizu 21 Pro /
+#             from the vendored overlayfs and diag paths. Measured on Meizu 21 Pro /
 #       Flyme 12.7 / 6.1.25-android14-11（issue #2）。
 #   path_put / kern_path
-#       cgroup 限流的路径解析用。
+#             used for path lookup by cgroup throttling.
 #   ip_check_defrag / __netif_rx / ndo_dflt_fdb_dump
-#       macvlan 从内核树源码编出来时引用的 IPv4/netdev 符号。
-#       注意 __netif_rx 在 5.18 之后已从主线移除 —— 出现它说明
-#       编译用的内核树比目标内核老，这类符号永远不可能在目标上解析到。
+#             IPv4/netdev symbols referenced when macvlan is built from tree sources.
+#             Note __netif_rx left mainline after 5.18: seeing it means
+#             the build tree is older than the target kernel, and such symbols can never resolve on the target.
 #   get_next_ino
-#       mqueue / diagfs 用。6.12 厂商内核裁掉（issue #3 / #4）。
-#       -> 三层清单都列 + 同名转发函数
+#             used by mqueue / diagfs. Trimmed by 6.12 vendor kernels (issue #3 / #4).
+#             -> listed in all three lists + same-name forwarding functions
 #   cgroup_add_dfl_cftypes
-#       合并后的 droidspaces_core（pids / cpu 组件）用。原来直接调用，6.12 上未导出
-#       （issue #3 / #4）-> 改走 cpu_ksym() / kallrecon_klp()
+#             used by the merged droidspaces_core (pids / cpu components). Formerly called directly, not exported on 6.12
+#             (issue #3 / #4) -> now via cpu_ksym() / kallrecon_klp()
 #   __dev_forward_skb / dev_forward_skb / dev_mc_add_excl / dev_uc_add_excl
 #   eth_header_cache / eth_header_cache_update
-#       macvlan 用。6.12 上连 dev_forward_skb 都没导出，所以不能靠「换名字」
-#       -> 同名转发函数 + 运行时解析（MACVLAN_SYMRES shim）
+#             used by macvlan. 6.12 does not even export dev_forward_skb, so renaming does not help
+#             -> same-name forwarding functions + runtime resolution (MACVLAN_SYMRES shim)
 #   backing_file_user_path
-#       6.12 实机报缺（issue #3 / #4），但源码里唯一调用点在
-#       #if >= 6.18 分支内 —— 矛盾未查清，暂按「可能被裁」列入
+#             reported missing on a 6.12 device (issue #3 / #4), but the only call site is
+#             inside a #if >= 6.18 branch: contradiction unresolved, listed as "possibly trimmed" for now
 #
-# C. 任何 _trace_android_vh_*  vendor hook，不是所有厂商内核都开
+# C. any _trace_android_vh_*  vendor hook: not enabled on every vendor kernel
 #
-# 这份清单的作用：任何一次改动如果让某个 .ko 重新带上这些符号，CI 立刻
-# 报出来，而不是等用户装完只看到一句 "unknown symbol in module"。
+# Purpose of this list: if any change makes a .ko carry these symbols again, CI reports it
+# at once instead of users seeing only "unknown symbol in module" after installing.
 # ---------------------------------------------------------------------------
 echo
 echo "$(printf "$B_SYMCHECK_HEAD" "$KMI")"
@@ -437,13 +437,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 回归检查：这些符号已经改成运行时解析/同名转发，**不允许再出现在 nm -u 里**。
+# Regression check: these symbols are now resolved at runtime/forwarded and **must not reappear in nm -u**.
 #
-# BAD_SYMS 上面那条是软告警（历史包袱里有几个还没修完，见清单 C 组）；
-# 这一条是硬的：一旦某个已修好的符号重新变成静态导入，说明有人改回去或者
-# 补丁顺序被打乱，必须当场失败，不能等用户装完报 "unknown symbol"。
+# The BAD_SYMS check above is a soft warning (a few legacy items are not fixed yet, see group C);
+# this one is hard: a fixed symbol becoming a static import again means someone reverted it or
+# patch order broke, and it must fail now rather than as "unknown symbol" on a user's device.
 #
-# 维护：每修好一个符号，就把它加到 MUST_NOT_APPEAR。
+# Maintenance: each time a symbol is fixed, add it to MUST_NOT_APPEAR.
 # ---------------------------------------------------------------------------
 MUST_NOT_APPEAR="get_next_ino cgroup_add_dfl_cftypes \
 dev_forward_skb eth_header_cache eth_header_cache_update \
@@ -466,8 +466,8 @@ for ko in "$OUT"/*-"$KMI".ko; do
 done
 
 if [ "$regress" -gt 0 ]; then
-    # 符号回退是代码缺陷，不是「这台设备不支持」，所以直接让这一格红。
-    # （模块编译失败才是宽松处理 —— 见上面 FAILED 的注释。）
+    # A symbol regression is a code defect, not "unsupported device", so fail this cell.
+    # (Only module compile failures are tolerated: see the FAILED comment above.)
     echo
     echo "  [FATAL] $KMI: $regress 个已修好的符号重新变成静态导入"
     echo "          改回去会重现 issue #2/#3/#4 的装机失败，拒绝出货"
@@ -482,16 +482,16 @@ if [ ${#FAILED[@]} -gt 0 ]; then
     echo "$(printf "$B_FAIL_HEAD" "${#FAILED[@]}")"
     printf '  - %s\n' "${FAILED[@]}"
 fi
-# 不返回非 0: 部分模块失败不应中断整条矩阵, 其余 KMI 还应继续产出。
+# Do not return non-zero: a partial module failure should not stop the matrix; other KMIs should still build.
 
   # ---------------------------------------------------------------------
-  # 产物完整性：核心模块一个都不能少
+  # Artifact completeness: no core module may be missing
   #
-  # 教训：v0.1.18 里我加的 reloc_audit 因为定义在调用点之后而「永远失败」，
-  # 失败分支是「删产物 + continue」，构建照样绿 —— 结果所有 KMI 的 pids/cpu
-  # 都被静默删掉，包发出去了才发现只有 6 个模块。
+  # Lesson: in v0.1.18 the reloc_audit I added "always failed" because it was defined after its call site,
+  # the failure branch was "delete artifact + continue", the build stayed green, and pids/cpu of every KMI
+  # were silently deleted; only after release did we find just 6 modules.
   #
-  # 所以这里明确点名缺失项并返回非 0：宁可这一格红，也不要发出残缺的包。
+  # So name the missing items and return non-zero: better a red cell than an incomplete package.
   # ---------------------------------------------------------------------
   missing=""
   for want in droidspaces_core vkms; do
@@ -505,19 +505,19 @@ fi
   echo "  [OK] $B_ALL_PRESENT"
 
   # ---------------------------------------------------------------------
-  # 内核导出依赖清单
+  # Kernel export dependency list
   #
-  # 装机失败最常见的原因是「这个内核没导出某个符号」，而 insmod 只回一句
-  # "unknown symbol in module"，具体是哪个符号只在 dmesg 里，很多设备上
-  # dmesg 还读不到（issue 里两台设备，一台能抓一台抓不到）。
+  # The most common install failure is "this kernel does not export some symbol", but insmod only says
+  # "unknown symbol in module"; which symbol is only in dmesg, and many devices
+  # cannot read dmesg (of two devices in the issues, one could and one could not).
   #
-  # 所以在构建期把每个 .ko 的**未定义符号**固化成一个清单打进模块包，
-  # 装机时拿清单逐条查 /proc/kallsyms 的 __ksymtab_，直接报出缺哪几个。
-  # 不依赖 dmesg，也不依赖设备上有 nm。
+  # So at build time save each .ko's **undefined symbols** as a list inside the package;
+  # at install time check each against __ksymtab_ in /proc/kallsyms and report which are missing.
+  # Needs neither dmesg nor nm on the device.
   # ---------------------------------------------------------------------
   SYMFILE="$OUT/symcheck-$KMI.txt"
   : > "$SYMFILE"
-  # DDK 容器里是 clang 工具链，不一定有 binutils 的 nm；llvm-nm 通常有
+  # The DDK container has a clang toolchain, not necessarily binutils nm; llvm-nm is usually
   NM=""
   for c in nm llvm-nm "$CROSS_COMPILE"nm; do
       if command -v "$c" >/dev/null 2>&1; then NM="$c"; break; fi
@@ -539,12 +539,12 @@ fi
   echo "  [OK] $(printf "$B_MANIFEST" "$(basename "$SYMFILE")" "$n_syms")"
 
   # ---------------------------------------------------------------------
-  # 符号白名单（P3）
+  # Symbol allowlist (P3)
   #
-  # 清单本身只是给装机诊断用的，但「这个符号从哪来」必须有人回答：清单里
-  # 出现没登记过的符号，说明某个模块又开始静态导入内核私有符号了，而那正是
-  # issue #2/#3/#4 的装机失败来源。所以每个符号都必须在
-  # scripts/symcheck.allow 里出现过。
+  # The list itself is only for install diagnostics, but "where does this symbol come from" must be answered: an
+  # unregistered symbol means a module started statically importing private kernel symbols again, which is
+  # the source of the install failures in issue #2/#3/#4. So every symbol must appear in
+  # scripts/symcheck.allow.
   #
   # The manifest drives the on-device diagnostics, but a symbol that was never
   # listed means a module went back to importing a private kernel symbol - the

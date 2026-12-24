@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""给 vkms 的 driver_features 追加 DRIVER_RENDER。
+"""Add DRIVER_RENDER to vkms driver_features.
 
-为什么需要这个补丁
+Why this patch is needed
 ------------------
-上游 vkms 声明的是 DRIVER_MODESET | DRIVER_ATOMIC | DRIVER_GEM，没有
-DRIVER_RENDER。drm_dev_register() 只有在看到 DRIVER_RENDER 时才分配 render
-minor，于是未打补丁的 vkms 只创建 card 节点，没有 /dev/dri/renderD<N>。
+Upstream vkms declares DRIVER_MODESET | DRIVER_ATOMIC | DRIVER_GEM without
+DRIVER_RENDER. drm_dev_register() allocates a render minor only when it sees DRIVER_RENDER,
+so unpatched vkms creates only the card node and no /dev/dri/renderD<N>.
 
-Wayland 合成器（Hyprland / KWin）走的是 gbm_create_device() + drmOpenRender()，
-要的正是 render node，所以没有它就会停在：
+Wayland compositors (Hyprland / KWin) use gbm_create_device() + drmOpenRender()
+and need exactly the render node, so without it they stop at:
 
     CRIT: Couldn't open a gbm device   (OpenGL.cpp:351)
 
-补上这个标志后同一个模块同时提供两半：
-    card1        KMS 管线（CRTC / plane / writeback）
+With the flag the same module provides both halves:
+    card1        KMS pipeline (CRTC / plane / writeback)
     renderD128   render node
 
-用法: patch_vkms_driver_features.py <vkms_drv.c>
-退出码 0 表示文件里已有 DRIVER_RENDER 或修补成功；非 0 表示没有找到
-driver_features 字段。
+Usage: patch_vkms_driver_features.py <vkms_drv.c>
+Exit code 0 means DRIVER_RENDER is already there or patching succeeded; non-zero means the
+driver_features field was not found.
 """
 
 import re
@@ -40,9 +40,9 @@ def main() -> int:
     if "DRIVER_RENDER" in text:
         return 0
 
-    # 只匹配到逗号为止：值本身不含逗号，逗号是结构体成员的分隔符。
-    # 追加必须落在值末尾、逗号之前，写成 "... | GEM, | DRIVER_RENDER,"
-    # 是语法错误。
+    # Match only up to the comma: the value has no commas, the comma separates struct members.
+    # The addition must go at the end of the value, before the comma; "... | GEM, | DRIVER_RENDER,"
+    # is a syntax error.
     pattern = re.compile(r"\.driver_features\s*=\s*([^,]+)")
 
     def repl(match: "re.Match[str]") -> str:
@@ -54,7 +54,7 @@ def main() -> int:
     new_text, count = pattern.subn(repl, text, count=1)
 
     if count == 0:
-        # 没有这个字段时退回整体替换，至少不要静默失败
+        # Without this field fall back to replacing the whole thing, at least do not fail silently
         if "DRIVER_MODESET | DRIVER_ATOMIC | DRIVER_GEM" not in text:
             print(
                 "patch_vkms: no .driver_features field and no known flag set",

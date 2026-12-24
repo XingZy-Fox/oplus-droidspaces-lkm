@@ -90,8 +90,8 @@ unsigned long hk_kprobe_lookup(const char *name)
 	if (!name || !*name)
 		return 0;
 	/*
-	 * 嵌套或并发时直接放弃：调用方不缓存失败（见 hk_kallsyms），
-	 * 下一次会重试，不会把这条路径永久关掉
+	 * Give up on nesting or concurrency: callers do not cache failures (see hk_kallsyms),
+	 * so the next call retries and this path is not disabled for good
 	 */
 	if (g_lookup_busy)
 		return 0;

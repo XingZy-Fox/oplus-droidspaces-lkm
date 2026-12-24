@@ -5,7 +5,7 @@
 Makes Droidspaces' `--cpus` and `--pids-limit` functional on stock kernels
 built with `CONFIG_CFS_BANDWIDTH=n` and `CONFIG_CGROUP_PIDS=n`.
 
-Verified on OPPO Find X7 (MT6989, `6.1.157-android14-11`, KMI `android14-6.1`).
+Verified on kernel `6.1.157-android14-11`, KMI `android14-6.1`.
 
 ```
 droidspaces_core.ko  pids component: ported from Plan B of ai-luo2006/droidspaces-6.12-pmb110
@@ -57,8 +57,8 @@ Constraints:
 - **Never sleep in a kprobe handler.** The "is memory already enabled?" check
   must not use `kernfs_find_and_get()`: it goes through
   `down_read(&kernfs_rwsem)` and can schedule, while a pre-handler runs in
-  atomic context with preemption and interrupts disabled. Measured on PHZ110 /
-  Anland 5.x as `BUG: scheduling while atomic` followed by watchdog reboot.
+  atomic context with preemption and interrupts disabled. Measured on 
+Anland 5.x as `BUG: scheduling while atomic` followed by watchdog reboot.
   The module now trusts only its own observation table: any cgroup whose write
   mentioned `+memory` (including a direct user write, which passes through the
   same hook) is remembered, and later `+pids` writes consult that table. The

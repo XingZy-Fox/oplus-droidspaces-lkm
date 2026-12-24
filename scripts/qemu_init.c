@@ -241,8 +241,8 @@ void _start(void)
 			long rc = load_one(names[i]);
 
 			/*
-			 * 以换行开头：模块 init 的内核日志可能正好落在上一行末尾，
-			 * 否则 RESULT 行会被它整段插进来。
+			 * Start with a newline: kernel log output from module init may land at the end of the previous line
+			 * and would otherwise be inserted into the RESULT line.
 			 * Start on a fresh line: a module's kernel log can land at the
 			 * end of the previous line and split the RESULT line otherwise.
 			 */

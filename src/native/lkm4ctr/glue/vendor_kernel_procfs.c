@@ -1,4 +1,3 @@
-// Public Domain since creation (AI-generated; no copyright subsists; not CC0).
 /*
  * vendor_kernel_procfs.c - expose real vendored IPC/PID namespace symlinks
  * through procfs when the corresponding native CONFIG_*_NS entry is absent.
@@ -60,11 +59,11 @@
 #define VNS_PROC_NS_PID_NAME	"pid"
 #define VNS_PROC_NS_PID_FOR_CHILDREN_NAME	"pid_for_children"
 /*
- * user 条目同样受 #ifdef CONFIG_USER_NS 保护：fs/proc/namespaces.c 的
- * ns_entries[] 里 &userns_operations 那一项在 CONFIG_USER_NS=n 时根本
- * 不进数组，于是 /proc/<pid>/ns/user 永不出现 —— 即使 vendor_kernel 已经
- * 建出真实的 user_namespace 对象。Droidspaces 用
- * access("/proc/self/ns/user", F_OK) 判断沙箱能力。
+ * The user entry is also guarded by #ifdef CONFIG_USER_NS: the &userns_operations item of ns_entries[]
+ * in fs/proc/namespaces.c is not in the array with CONFIG_USER_NS=n,
+ * so /proc/<pid>/ns/user never appears even though vendor_kernel has created a
+ * real user_namespace object. Droidspaces uses
+ * access("/proc/self/ns/user", F_OK) to detect sandbox support.
  */
 #define VNS_PROC_NS_USER_NAME	"user"
 
@@ -112,7 +111,7 @@ static DEFINE_SPINLOCK(vns_procfs_task_pids_lock);
 static atomic_t vns_procfs_task_pid_count = ATOMIC_INIT(0);
 static DEFINE_SPINLOCK(vns_proc_init_pid_ns_ops_lock);
 static struct pid_namespace *vns_proc_init_pid_ns_ops_target;
-/* init_user_ns 的 ops 补位状态，语义与上面的 init_pid_ns 一致 */
+/* state of patching init_user_ns ops; same semantics as init_pid_ns above */
 static DEFINE_SPINLOCK(vns_proc_init_user_ns_ops_lock);
 static struct user_namespace *vns_proc_init_user_ns_ops_target;
 
@@ -521,15 +520,15 @@ static bool vns_procfs_compat_enable_init_pidns_ops(struct task_struct *task)
 }
 
 /*
- * init_user_ns 在 CONFIG_USER_NS=n 的内核上没有 ns.ops 初始化器，
- * 而 nsfs_evict() 无条件解引用它。发布 /proc/<pid>/ns/user 之前必须
- * 先把 ops 补上，否则 nsfs 销毁时会在 nsfs_evict() 里空指针崩溃
- * （实测：pc=nsfs_evict+0x20, lr=vendor_kernel_hook_nsfs_evict+0x20）。
+ * On CONFIG_USER_NS=n kernels init_user_ns has no ns.ops initialiser,
+ * while nsfs_evict() dereferences it unconditionally. Before publishing /proc/<pid>/ns/user
+ * the ops must be filled in, or nsfs teardown crashes with a NULL pointer in nsfs_evict()
+ * (measured: pc=nsfs_evict+0x20, lr=vendor_kernel_hook_nsfs_evict+0x20).
  *
- * 与 init_pid_ns 的处理完全对称：
- *   - 原生 USER_NS 存在时不动，内核自己设好了 ops
- *   - 只认真正的 init 对象：level==0、parent==NULL、inum 已分配
- *   - 只装一次，竞争下由自旋锁裁决
+ * Fully symmetric with init_pid_ns:
+ *   - with native USER_NS do nothing, the kernel set the ops
+ *   - accept only the real init object: level==0, parent==NULL, inum allocated
+ *   - install once; a spinlock decides races
  */
 static bool vns_proc_init_user_ns_ops_ensure(struct task_struct *task)
 {
@@ -671,8 +670,8 @@ static struct dentry *vendor_kernel_hook_proc_ns_dir_lookup(
 		   !memcmp(dentry->d_name.name, VNS_PROC_NS_USER_NAME,
 			   dentry->d_name.len)) {
 		/*
-		 * 发布符号链接之前先补 init_user_ns 的 ops：nsfs_evict()
-		 * 会解引用它，而 CONFIG_USER_NS=n 时内核从未设过。
+		 * Fill in init_user_ns ops before publishing the symlink: nsfs_evict()
+		 * dereferences them and CONFIG_USER_NS=n kernels never set them.
 		 */
 		if (!vns_proc_init_user_ns_ops_ensure(current))
 			return res;
