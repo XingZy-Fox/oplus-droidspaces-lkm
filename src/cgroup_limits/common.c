@@ -201,3 +201,76 @@ int __nocfi ctl_layout_probe(struct ctl_layout *out, const char *warn_tag)
 
 	return 0;
 }
+
+static void (*ctl_iter_start)(struct cgroup_subsys_state *css,
+			      unsigned int flags, struct css_task_iter *it);
+static struct task_struct *(*ctl_iter_next)(struct css_task_iter *it);
+static void (*ctl_iter_end)(struct css_task_iter *it);
+
+int __nocfi ctl_walk_tasks(struct cgroup *cgrp,
+			   void (*cb)(struct task_struct *tsk, void *arg),
+			   void *arg)
+{
+	struct cgroup *queue[CTL_WALK_MAX];
+	struct css_task_iter it;
+	struct task_struct *tsk;
+	void (*iter_start)(struct cgroup_subsys_state *, unsigned int,
+			   struct css_task_iter *);
+	struct task_struct *(*iter_next)(struct css_task_iter *);
+	void (*iter_end)(struct css_task_iter *);
+	int head = 0, tail = 1, n = 0;
+	bool truncated = false;
+
+	/*
+	 * Lazy resolution: publish the three pointers with release semantics so
+	 * concurrent walkers either see all of them or none.
+	 */
+	iter_start = smp_load_acquire(&ctl_iter_start);
+	if (!iter_start) {
+		iter_next = (void *)hk_resolve("css_task_iter_next");
+		iter_end = (void *)hk_resolve("css_task_iter_end");
+		iter_start = (void *)hk_resolve("css_task_iter_start");
+		if (!iter_start || !iter_next || !iter_end)
+			return -ENOSYS;
+		WRITE_ONCE(ctl_iter_next, iter_next);
+		WRITE_ONCE(ctl_iter_end, iter_end);
+		smp_store_release(&ctl_iter_start, iter_start);
+	} else {
+		iter_next = READ_ONCE(ctl_iter_next);
+		iter_end = READ_ONCE(ctl_iter_end);
+	}
+	if (!iter_next || !iter_end)
+		return -ENOSYS;
+
+	queue[0] = cgrp;
+	while (head < tail) {
+		struct cgroup *c = queue[head++];
+		struct cgroup_subsys_state *child;
+
+		/* flags 0: every thread, not only thread group leaders */
+		iter_start(&c->self, 0, &it);
+		while ((tsk = iter_next(&it))) {
+			if (cb)
+				cb(tsk, arg);
+			n++;
+		}
+		iter_end(&it);
+
+		rcu_read_lock();
+		list_for_each_entry_rcu(child, &c->self.children, sibling) {
+			if (tail >= CTL_WALK_MAX) {
+				truncated = true;
+				break;
+			}
+			if (!(child->flags & CSS_NO_REF) &&
+			    !percpu_ref_tryget(&child->refcnt))
+				continue;
+			queue[tail++] = child->cgroup;
+		}
+		rcu_read_unlock();
+
+		if (c != cgrp && !(c->self.flags & CSS_NO_REF))
+			percpu_ref_put(&c->self.refcnt);
+	}
+	return truncated ? -E2BIG : n;
+}

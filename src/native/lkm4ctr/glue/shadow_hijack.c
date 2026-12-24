@@ -130,6 +130,7 @@ static DEFINE_MUTEX(shadow_hook_registry_lock);
  * module_put(). Exists purely for diagnostics -- see the comment on
  * shadow_hook_inflight_count() in glue/shadow_hook.h.
  */
+#define SHADOW_HOOK_MAXACTIVE 512
 static atomic_t shadow_hook_inflight = ATOMIC_INIT(0);
 static DEFINE_SPINLOCK(shadow_hook_quiesce_lock);
 static bool shadow_hook_quiescing;
@@ -590,6 +591,7 @@ static int shadow_hook_retprobe_install(struct shadow_hook *hook)
 	memset(&hook->retprobe, 0, sizeof(hook->retprobe));
 	hook->retprobe.kp.addr = (kprobe_opcode_t *)hook->function;
 	hook->retprobe.handler = shadow_hook_retprobe_ret;
+	hook->retprobe.maxactive = SHADOW_HOOK_MAXACTIVE;
 
 	err = register_kretprobe(&hook->retprobe);
 	if (err) {

@@ -137,4 +137,14 @@ int __nocfi ctl_subsys_count(unsigned long subsys);
 int __nocfi ctl_layout_probe(struct ctl_layout *out,
 			     const char *warn_tag);
 
+/*
+ * Call cb for every thread in cgrp and its descendants (process context only).
+ * Returns the number of threads, -ENOSYS if the iterator symbols are missing,
+ * or -E2BIG if the subtree was larger than CTL_WALK_MAX and only partly walked.
+ */
+#define CTL_WALK_MAX 64
+int __nocfi ctl_walk_tasks(struct cgroup *cgrp,
+			   void (*cb)(struct task_struct *tsk, void *arg),
+			   void *arg);
+
 #endif /* DROID_LKM_CGROUPLIMITS_COMMON_H */

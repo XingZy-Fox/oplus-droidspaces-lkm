@@ -75,6 +75,8 @@ static DEFINE_XARRAY(pids_xa);
  * and a reaper workqueue removes the entry, drops the reference and frees it RCU-safely.
  */
 static DEFINE_MUTEX(pids_lock);
+static struct delayed_work pids_reap_work;
+#define PIDS_REAP_MS 1000
 
 static void pids_cgroup_get(struct cgroup *cgrp)
 {
@@ -114,14 +116,17 @@ static int pids_check(struct cgroup *cgrp)
 	rcu_read_lock();
 	for (c = cgrp; c; c = pids_next_ancestor(c)) {
 		struct pids_priv *p = pids_find(c);
-		s64 limit;
+		s64 limit, cur;
 
 		if (!p)
 			continue;
 		limit = atomic64_read(&p->limit);
-		if (limit <= 0 || limit == S64_MAX)
+		if (limit == S64_MAX)
 			continue;
-		if (atomic64_read(&p->counter) + 1 > limit) {
+		cur = atomic64_read(&p->counter);
+		if (cur < 0)	/* unknown count: do not enforce on a guess */
+			continue;
+		if (cur + 1 > limit) {
 			ret = -EAGAIN;
 			break;
 		}
@@ -142,8 +147,8 @@ static void pids_charge(struct cgroup *cgrp, int add)
 
 		if (!p)
 			continue;
-		if (atomic64_read(&p->limit) <= 0)
-			continue;
+		if (atomic64_read(&p->counter) < 0)
+			continue;	/* unknown count: leave it unknown until resync */
 		v = atomic64_add_return(add, &p->counter);
 		if (v < 0)
 			atomic64_set(&p->counter, 0);
@@ -268,7 +273,7 @@ static char ctl_rw_buf[32];
  */
 static DEFINE_SPINLOCK(ctl_obs_lock);
 
-#define CTL_REWRITTEN_MAX 8
+#define CTL_REWRITTEN_MAX 64
 static unsigned long ctl_rewritten[CTL_REWRITTEN_MAX];
 static int ctl_n_rewritten;
 
@@ -350,7 +355,7 @@ static void ctl_forget_rewritten(unsigned long cgrp)
  * is still rewritten to +memory and gets -EFAULT (same behaviour as before this check),
  * without panic. Container cgroups are created after boot and are unaffected.
  */
-#define CTL_MEM_MAX 16
+#define CTL_MEM_MAX 64
 static unsigned long ctl_mem_seen[CTL_MEM_MAX];
 static int ctl_n_mem_seen;
 
@@ -723,9 +728,7 @@ static int ctl_rmdir_pre(struct kprobe *p, struct pt_regs *regs)
  * the cgroup reference dropped and memory freed RCU-safely. A workqueue rather than the kprobe
  * because synchronize_rcu() sleeps.
  */
-static struct delayed_work pids_reap_work;
 static bool pids_reap_live;
-#define PIDS_REAP_MS 1000
 
 static void pids_reap_fn(struct work_struct *w)
 {
@@ -735,8 +738,19 @@ static void pids_reap_fn(struct work_struct *w)
 	xa_for_each(&pids_xa, idx, p) {
 		struct pids_priv *victim;
 
-		if (!atomic_read(&p->dead))
+		if (!atomic_read(&p->dead)) {
+			int n;
+
+			/* resync: picks up migrations and any missed event */
+			mutex_lock(&pids_lock);
+			if (xa_load(&pids_xa, idx) == p && !atomic_read(&p->dead)) {
+				n = ctl_walk_tasks((struct cgroup *)idx, NULL, NULL);
+				if (n >= 0)
+					atomic64_set(&p->counter, n);
+			}
+			mutex_unlock(&pids_lock);
 			continue;
+		}
 		mutex_lock(&pids_lock);
 		/*
 		 * The unlocked dead check is only a filter and not grounds for removal: between reading 1 and taking
@@ -756,31 +770,36 @@ static void pids_reap_fn(struct work_struct *w)
 		if (victim)
 			pids_free_entry(idx, victim);
 	}
-	schedule_delayed_work(&pids_reap_work, msecs_to_jiffies(PIDS_REAP_MS));
+	/* idle stop: nothing to watch until pids.max is written again */
+	if (!xa_empty(&pids_xa))
+		schedule_delayed_work(&pids_reap_work,
+				      msecs_to_jiffies(PIDS_REAP_MS));
 }
 
 static void pids_start_reaper(void)
 {
 	INIT_DELAYED_WORK(&pids_reap_work, pids_reap_fn);
 	pids_reap_live = true;
-	schedule_delayed_work(&pids_reap_work, msecs_to_jiffies(PIDS_REAP_MS));
 }
 
 /* ------------------------------------------------------- B1 file layer --- */
 
-static u64 pids_max_read_u64(struct cgroup_subsys_state *css,
-			     struct cftype *cft)
+static int pids_max_show(struct seq_file *sf, void *v)
 {
-	struct cgroup *cgrp = css->cgroup;
 	struct pids_priv *p;
-	u64 v = 0;
+	s64 limit = S64_MAX;
 
 	rcu_read_lock();
-	p = pids_find(cgrp);
+	p = pids_find(seq_css(sf)->cgroup);
 	if (p)
-		v = (u64)atomic64_read(&p->limit);
+		limit = atomic64_read(&p->limit);
 	rcu_read_unlock();
-	return v;
+
+	if (limit == S64_MAX)
+		seq_puts(sf, "max\n");
+	else
+		seq_printf(sf, "%lld\n", (long long)limit);
+	return 0;
 }
 
 static ssize_t pids_max_write(struct kernfs_open_file *of, char *buf,
@@ -812,7 +831,7 @@ static ssize_t pids_max_write(struct kernfs_open_file *of, char *buf,
 			return -EINVAL;
 		val = (s64)v;
 		if (val < 0)
-			val = 0;
+			return -EINVAL;
 	}
 
 	mutex_lock(&pids_lock);
@@ -823,8 +842,19 @@ static ssize_t pids_max_write(struct kernfs_open_file *of, char *buf,
 			mutex_unlock(&pids_lock);
 			return -ENOMEM;
 		}
-		atomic64_set(&p->limit, 0);
+		atomic64_set(&p->limit, S64_MAX);
 		atomic_set(&p->dead, 0);
+		{
+			/*
+			 * Count the tasks that are already here. A failed or
+			 * truncated walk is not a count: keep the counter
+			 * negative (unknown) so no limit decision is made
+			 * until a resync succeeds.
+			 */
+			int n = ctl_walk_tasks(cgrp, NULL, NULL);
+
+			atomic64_set(&p->counter, n >= 0 ? n : -1);
+		}
 		/* pin the cgroup: the address is not reused while the entry lives, so a new container
 		 * does not inherit the previous container's limit */
 		pids_cgroup_get(cgrp);
@@ -850,6 +880,8 @@ static ssize_t pids_max_write(struct kernfs_open_file *of, char *buf,
 	atomic64_set(&p->limit, val);
 	atomic_set(&p->dead, 0);
 	mutex_unlock(&pids_lock);
+	schedule_delayed_work(&pids_reap_work,
+			      msecs_to_jiffies(PIDS_REAP_MS));
 	return (ssize_t)nbytes;
 }
 
@@ -858,14 +890,19 @@ static u64 pids_current_read_u64(struct cgroup_subsys_state *css,
 {
 	struct cgroup *cgrp = css->cgroup;
 	struct pids_priv *p;
-	u64 v = 0;
+	s64 v = -1;
+	int n;
 
 	rcu_read_lock();
 	p = pids_find(cgrp);
 	if (p)
-		v = (u64)atomic64_read(&p->counter);
+		v = atomic64_read(&p->counter);
 	rcu_read_unlock();
-	return v;
+	if (v >= 0)
+		return v;
+
+	n = ctl_walk_tasks(cgrp, NULL, NULL);
+	return n > 0 ? n : 0;
 }
 
 static int pids_stats_show(struct seq_file *sf, void *v)
@@ -885,7 +922,7 @@ static struct cftype pids_max_files[] = {
 	{
 		.name = "pids.max",
 		.flags = CFTYPE_NO_PREFIX | CFTYPE_NOT_ON_ROOT,
-		.read_u64 = pids_max_read_u64,
+		.seq_show = pids_max_show,
 		.write = pids_max_write,
 	},
 	{
@@ -1235,10 +1272,6 @@ static void __exit __nocfi droid_lkm_pids_exit(void)
 	struct pids_priv *p;
 	unsigned long idx;
 
-	if (pids_reap_live) {
-		cancel_delayed_work_sync(&pids_reap_work);
-		pids_reap_live = false;
-	}
 	if (ctl_live_display) {
 		ctl_kretprobe_unregister(&ctl_ctrl_show_krp);
 		ctl_kretprobe_unregister(&ctl_cgroupstats_krp);
@@ -1258,6 +1291,12 @@ static void __exit __nocfi droid_lkm_pids_exit(void)
 	ctl_unprobe(&ctl_subtree_probe, ctl_live_subtree);
 
 	/* remove and free one by one: the held cgroup reference must be dropped */
+	/* files and probes are gone, so nothing can queue the work again */
+	if (pids_reap_live) {
+		cancel_delayed_work_sync(&pids_reap_work);
+		pids_reap_live = false;
+	}
+
 	{
 		struct pids_priv *victim;
 

@@ -70,6 +70,7 @@ struct cpu_priv {
 	atomic64_t window_start;/* ktime_to_us */
 	atomic64_t window_usage_base; /* accumulated usage at window start (us) */
 	atomic64_t frozen;	/* 0/1: currently frozen */
+	bool primed;		/* window_usage_base holds the last sample */
 	atomic_t dead;		/* 1=cgroup rmdir'ed, waiting for the tick to reclaim */
 };
 
@@ -98,6 +99,7 @@ static DEFINE_XARRAY(cpu_xa);
  *   - every add/remove of cpu_priv holds cpu_lock.
  */
 static DEFINE_MUTEX(cpu_lock);
+static struct delayed_work cpu_tick_work;
 
 /* Equivalent to the kernel's cgroup_get(): it is static inline, so modules cannot get the symbol */
 static void ctl_cgroup_get(struct cgroup *cgrp)
@@ -140,116 +142,83 @@ static struct cpu_priv *cpu_find(struct cgroup *cgrp)
 
 /* ---------------------------------------------------------- cpu.max --- */
 
-static u64 cpu_max_read_u64(struct cgroup_subsys_state *css,
-			    struct cftype *cft)
-{
-	struct cgroup *cgrp = css->cgroup;
-	struct cpu_priv *p;
-	u64 v = 0;
-
-	rcu_read_lock();
-	p = cpu_find(cgrp);
-	if (p)
-		v = (u64)atomic64_read(&p->quota_us);
-	rcu_read_unlock();
-	return v;
-}
 
 static ssize_t cpu_max_write(struct kernfs_open_file *of, char *buf,
-			     size_t nbytes, loff_t off)
+			      size_t nbytes, loff_t off)
 {
 	struct cgroup *cgrp = of->kn->parent->priv;
 	char tmp[64];
 	size_t i = 0, j = 0;
-	s64 quota, period = 100000;
+	s64 quota, period = 0;
 	struct cpu_priv *p;
 	char *end;
 
-	/* copy the (not null terminated) write buffer */
 	while (i < nbytes && j < sizeof(tmp) - 1 && buf[i] != '\n')
 		tmp[j++] = buf[i++];
 	tmp[j] = '\0';
 	while (j > 0 && (tmp[j - 1] == ' ' || tmp[j - 1] == '\t'))
 		tmp[--j] = '\0';
 
-	if (strcmp(tmp, "max") == 0) {
+	/* cgroup v2 format: "$MAX [$PERIOD]", where $MAX may be "max" */
+	if (!strncmp(tmp, "max", 3) &&
+	    (tmp[3] == '\0' || tmp[3] == ' ' || tmp[3] == '\t')) {
 		quota = S64_MAX;
+		end = tmp + 3;
 	} else {
 		long q = simple_strtol(tmp, &end, 10);
 
-		if (end == tmp)
+		if (end == tmp || q <= 0)
 			return -EINVAL;
-		quota = (s64)q;
-		/* optional " <period>" */
-		while (*end == ' ' || *end == '\t')
-			end++;
-		if (*end != '\0') {
-			long pr = simple_strtol(end, &end, 10);
+		quota = q;
+	}
+	while (*end == ' ' || *end == '\t')
+		end++;
+	if (*end != '\0') {
+		long pr = simple_strtol(end, &end, 10);
 
-			if (*end != '\0')
-				return -EINVAL;
-			if (pr > 0)
-				period = (s64)pr;
-		}
-		if (quota < 0)
-			quota = 0;
+		if (*end != '\0' || pr < 1000)
+			return -EINVAL;
+		period = pr;
 	}
 
-	/*
-	 * Holds cpu_lock throughout: creating an entry takes a cgroup reference, and create/update must be serialised
-	 * with the tick's reclaim. Writing cpu.max is rare, so contention is negligible.
-	 */
 	mutex_lock(&cpu_lock);
 	p = cpu_find(cgrp);
 	if (!p) {
+		struct cpu_priv *old;
+
 		p = kzalloc(sizeof(*p), GFP_KERNEL);
 		if (!p) {
 			mutex_unlock(&cpu_lock);
 			return -ENOMEM;
 		}
-		atomic64_set(&p->quota_us, 0);
 		atomic64_set(&p->period_us, 100000);
-		atomic64_set(&p->used_us, 0);
-		atomic64_set(&p->window_start, 0);
-		atomic64_set(&p->window_usage_base, 0);
-		atomic64_set(&p->frozen, 0);
-		atomic_set(&p->dead, 0);
-		/*
-		 * Pin the cgroup first: it is not freed while the entry lives, so the struct cgroup *
-		 * seen by tick is always valid. While writing a cftype the caller holds a live reference to
-		 * that cgroup, so taking a reference now is safe.
-		 */
+		/* pin the cgroup for as long as the entry lives */
 		ctl_cgroup_get(cgrp);
-		{
-			struct cpu_priv *old =
-				xa_store(&cpu_xa, (unsigned long)cgrp, p,
-					 GFP_KERNEL);
-			if (xa_is_err(old)) {
-				int err = xa_err(old);
-
-				ctl_cgroup_put(cgrp);
-				kfree(p);
-				mutex_unlock(&cpu_lock);
-				return err;
-			}
-			if (old) {
-				/* someone else created it first: drop our extra reference */
-				ctl_cgroup_put(cgrp);
-				kfree(p);
-				p = old;
-			}
+		old = xa_store(&cpu_xa, (unsigned long)cgrp, p, GFP_KERNEL);
+		if (xa_is_err(old)) {
+			ctl_cgroup_put(cgrp);
+			kfree(p);
+			mutex_unlock(&cpu_lock);
+			return xa_err(old);
 		}
 	}
+
+	/* never leave tasks stopped across a limit change */
+	if (atomic64_read(&p->frozen)) {
+		atomic64_set(&p->frozen, 0);
+		cpu_sig_cgroup(cgrp, SIGCONT);
+	}
 	atomic64_set(&p->quota_us, quota);
-	atomic64_set(&p->period_us, period > 0 ? period : 100000);
+	if (period)
+		atomic64_set(&p->period_us, period);
 	atomic64_set(&p->used_us, 0);
-	atomic64_set(&p->window_start, ktime_to_us(ktime_get()));
-	atomic64_set(&p->window_usage_base, 0);
-	atomic64_set(&p->frozen, 0);
+	p->primed = false;
 	atomic_set(&p->dead, 0);
 	mutex_unlock(&cpu_lock);
-	cpu_info("cpu.max=%lld/%lld on cgroup %px\n",
-		 (long long)quota, (long long)period, cgrp);
+
+	if (quota != S64_MAX)
+		schedule_delayed_work(&cpu_tick_work,
+				      msecs_to_jiffies(CPU_TICK_MS));
 	return (ssize_t)nbytes;
 }
 
@@ -257,7 +226,7 @@ static int cpu_max_show(struct seq_file *sf, void *v)
 {
 	struct cgroup_subsys_state *css = seq_css(sf);
 	struct cpu_priv *p;
-	u64 quota = 0, period = 100000;
+	u64 quota = S64_MAX, period = 100000;
 
 	rcu_read_lock();
 	p = cpu_find(css->cgroup);
@@ -268,7 +237,7 @@ static int cpu_max_show(struct seq_file *sf, void *v)
 	rcu_read_unlock();
 
 	if (quota == S64_MAX)
-		seq_puts(sf, "max\n");
+		seq_printf(sf, "max %llu\n", period);
 	else
 		seq_printf(sf, "%llu %llu\n", quota, period);
 	return 0;
@@ -278,7 +247,7 @@ static struct cftype cpu_max_files[] = {
 	{
 		.name = "cpu.max",
 		.flags = CFTYPE_NO_PREFIX | CFTYPE_NOT_ON_ROOT,
-		.read_u64 = cpu_max_read_u64,
+		.seq_show = cpu_max_show,
 		.write = cpu_max_write,
 	},
 	{
@@ -298,11 +267,6 @@ static struct cftype cpu_max_files[] = {
  * css_task_iter / send_sig_info are resolved through kallsyms (neither is exported).
  */
 
-static void (*p_css_task_iter_start)(struct cgroup_subsys_state *css,
-				     unsigned int flags,
-				     struct css_task_iter *it);
-static struct task_struct *(*p_css_task_iter_next)(struct css_task_iter *it);
-static void (*p_css_task_iter_end)(struct css_task_iter *it);
 static int (*p_send_sig_info)(int sig, struct kernel_siginfo *info,
 			      struct task_struct *p);
 /*
@@ -396,12 +360,6 @@ static bool ctl_cgrp_alive(struct cgroup *cgrp)
 
 static void cpu_resolve_syms(void)
 {
-	p_css_task_iter_start =
-		cpu_ksym("css_task_iter_start");
-	p_css_task_iter_next =
-		cpu_ksym("css_task_iter_next");
-	p_css_task_iter_end =
-		cpu_ksym("css_task_iter_end");
 	p_send_sig_info =
 		cpu_ksym("send_sig_info");
 	p_rstat_flush_hold =
@@ -459,28 +417,22 @@ static void __nocfi cpu_layout_init(void)
 		 p_rstat_flush_hold, p_rstat_flush_release);
 }
 
+static void __nocfi cpu_sig_one(struct task_struct *tsk, void *arg)
+{
+	struct kernel_siginfo info;
+	int sig = *(int *)arg;
+
+	memset(&info, 0, sizeof(info));
+	info.si_signo = sig;
+	info.si_code = SI_KERNEL;
+	p_send_sig_info(sig, &info, tsk);
+}
+
+/* signal the whole subtree, matching what cpu_read_usage() accounts */
 static void __nocfi cpu_sig_cgroup(struct cgroup *cgrp, int sig)
 {
-	struct cgroup_subsys_state *css = NULL;
-	struct css_task_iter it;
-	struct task_struct *tsk;
-	struct kernel_siginfo info;
-
-	if (!p_css_task_iter_start || !p_css_task_iter_next ||
-	    !p_css_task_iter_end || !p_send_sig_info)
-		return;
-
-	/* iterate using the cgroup's own css (root css) */
-	css = &cgrp->self;
-	memset(&it, 0, sizeof(it));
-	p_css_task_iter_start(css, 0, &it);
-	while ((tsk = p_css_task_iter_next(&it))) {
-		memset(&info, 0, sizeof(info));
-		info.si_signo = sig;
-		info.si_code = SI_KERNEL;
-		p_send_sig_info(sig, &info, tsk);
-	}
-	p_css_task_iter_end(&it);
+	if (p_send_sig_info)
+		ctl_walk_tasks(cgrp, cpu_sig_one, &sig);
 }
 
 /*
@@ -501,99 +453,24 @@ MODULE_PARM_DESC(debug, "log sampling state once per second");
  *   then read cgrp->bstat.cputime.sum_exec_runtime
  *   cgroup_rstat_flush_release(cgrp)
  */
-static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
+static void __nocfi cpu_add_runtime(struct task_struct *tsk, void *arg)
 {
-	struct cgroup_subsys_state *css;
-	struct css_task_iter it;
-	struct task_struct *tsk;
-	unsigned long long total = 0;
-	int n = 0;
+	*(u64 *)arg += p_task_sched_runtime(tsk);
+}
 
-	if (!p_css_task_iter_start || !p_css_task_iter_next ||
-	    !p_css_task_iter_end || !p_task_sched_runtime)
-		return 0;
+/* Returns 0 on a complete walk; a negative error means the total is unusable. */
+static int __nocfi cpu_read_usage(struct cgroup *cgrp, u64 *usage_us)
+{
+	u64 total = 0;
+	int n;
 
-	/* Processes actually live in child cgroups such as ds-enter; css_task_iter only walks this
-	 * cgroup's css_set, so recurse over children and sum the whole subtree */
-	{
-		struct cgroup *kids[64];
-		int nkids = 0, ki = 0;
-		struct cgroup_subsys_state *csss[64];
-		struct cgroup *cur = cgrp;
-
-		csss[0] = &cur->self;
-		kids[0] = cur;
-		nkids = 1;
-
-		while (ki < nkids && ki < 64) {
-			struct cgroup *c = kids[ki++];
-			struct cgroup_subsys_state *csc = &c->self;
-
-			p_css_task_iter_start(csc, CSS_TASK_ITER_PROCS, &it);
-			while ((tsk = p_css_task_iter_next(&it))) {
-				unsigned long long rt = p_task_sched_runtime(tsk);
-
-				total += rt;
-				n++;
-				if (cpu_debug && n <= 2) {
-					static unsigned long last_rt;
-					if (time_after(jiffies, last_rt + 3 * HZ)) {
-						last_rt = jiffies;
-						pr_info("[droid_lkm_cpu] task %s pid=%d rt=%llu\n",
-							tsk->comm, tsk->pid, rt);
-					}
-				}
-				if (n > 4096)
-					break;
-			}
-			p_css_task_iter_end(&it);
-
-			/* collect child cgroups (BFS, avoiding excessive depth) */
-			{
-				struct cgroup *child;
-				struct cgroup_subsys_state *cc;
-
-				rcu_read_lock();
-				list_for_each_entry(cc, &c->self.children,
-						    sibling) {
-					if (nkids >= 64)
-						break;
-					child = cc->cgroup;
-					/* dereferenced after leaving the RCU read section, so take a reference first */
-					ctl_cgroup_get(child);
-					kids[nkids++] = child;
-				}
-				rcu_read_unlock();
-			}
-			if (n > 4096) {
-				/* early exit: child cgroups not yet processed must be put too */
-				while (ki < nkids)
-					ctl_cgroup_put(kids[ki++]);
-				break;
-			}
-			if (c != cur)
-				ctl_cgroup_put(c);
-		}
-		(void)csss;
-		if (cpu_debug) {
-			static unsigned long last_nk;
-			if (time_after(jiffies, last_nk + 3 * HZ)) {
-				last_nk = jiffies;
-				pr_info("[droid_lkm_cpu] cgrp=%px subtree: kids=%d tasks=%d total=%llu\n",
-					cgrp, nkids, n, total);
-			}
-		}
-	}
-
-	if (cpu_debug && n == 0) {
-		static unsigned long last_empty;
-		if (time_after(jiffies, last_empty + 3 * HZ)) {
-			last_empty = jiffies;
-			pr_info("[droid_lkm_cpu] cgrp=%px has no tasks\n",
-				cgrp);
-		}
-	}
-	return (u64)(total / 1000);
+	if (!p_task_sched_runtime)
+		return -ENOSYS;
+	n = ctl_walk_tasks(cgrp, cpu_add_runtime, &total);
+	if (n < 0)
+		return n;
+	*usage_us = total / 1000;
+	return 0;
 }
 
 /* ---------------------------------------------------------- sampling loop ---
@@ -604,148 +481,90 @@ static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
  * -> die_kernel_fault). delayed_work runs the sampling in process context.
  */
 
-static struct delayed_work cpu_tick_work;
 static bool cpu_tick_running;
 
 static void __nocfi cpu_tick(struct work_struct *w)
 {
 	struct cpu_priv *p;
-	unsigned long idx;
+	unsigned long idx = 0, next = 0;
+	struct cpu_priv *victim;
 	u64 now = ktime_to_us(ktime_get());
+	bool active = false;
+	bool more = true;
 
-	if (cpu_debug) {
-		static unsigned long last_count;
-		int cnt = 0;
+	/*
+	 * Dead entries are reclaimed outside cpu_lock: cpu_free_entry()
+	 * signals, waits for an RCU grace period and frees. Resume the walk at
+	 * the next index once the victim is gone.
+	 */
+	while (more) {
+		unsigned long victim_idx = 0;
 
-		xa_for_each(&cpu_xa, idx, p) {
-			cnt++;
-			if (time_after(jiffies, last_count + 5 * HZ)) {
-				pr_info("[droid_lkm_cpu] entry[%d] cgrp=%px quota=%lld\n",
-					cnt, (void *)idx,
-					(long long)atomic64_read(&p->quota_us));
-			}
-		}
-		if (time_after(jiffies, last_count + 5 * HZ)) {
-			last_count = jiffies;
-			pr_info("[droid_lkm_cpu] xarray entries=%d\n", cnt);
-		}
-	}
+		more = false;
+		victim = NULL;
+		next = 0;
 
-	xa_for_each(&cpu_xa, idx, p) {
-		u64 quota = atomic64_read(&p->quota_us);
-		u64 period = atomic64_read(&p->period_us);
-		u64 wstart;
-		struct cgroup *cgrp = (struct cgroup *)idx;
+		/* held for the whole pass so a write cannot race with SIGSTOP */
+		mutex_lock(&cpu_lock);
+		xa_for_each_start(&cpu_xa, idx, p, idx) {
+			struct cgroup *cgrp = (struct cgroup *)idx;
+			u64 quota = atomic64_read(&p->quota_us);
+			u64 total, last, used;
 
-		if (quota <= 0 || quota == S64_MAX)
-			continue;
-
-		/* rmdir'ed (set by kprobe) or no longer usable: remove the entry and reclaim.
-		 * This is workqueue context, so synchronize_rcu() is allowed. */
-		if (atomic_read(&p->dead) || !ctl_cgrp_alive(cgrp)) {
-			bool removed = false;
-
-			mutex_lock(&cpu_lock);
-			/*
-			 * The condition outside the lock is only a filter. Between reading "remove" and taking the lock,
-			 * a writer of cpu.max (cpu_max_write holds cpu_lock throughout)
-			 * may re-activate the same entry, reusing the same pointer
-			 * (on a cpu_find hit creation is skipped and only dead is reset), so
-			 * xa_load==p does not catch the reuse. Re-check the condition under the lock
-			 * before acting, or a live entry with a fresh quota is removed.
-			 */
-			if (xa_load(&cpu_xa, idx) == p &&
-			    (atomic_read(&p->dead) ||
-			     !ctl_cgrp_alive(cgrp))) {
+			/* reclaim dead entries whatever their quota is */
+			if (atomic_read(&p->dead) || !ctl_cgrp_alive(cgrp)) {
 				xa_erase(&cpu_xa, idx);
-				removed = true;
+				victim_idx = idx;
+				victim = p;
+				next = idx + 1;
+				more = true;
+				break;
 			}
-			mutex_unlock(&cpu_lock);
-			if (cpu_debug)
-				pr_info("[droid_lkm_cpu] drop cgrp=%px removed=%d\n",
-					cgrp, (int)removed);
-			/* if someone else removed the index, the remover releases that reference */
-			if (removed)
-				cpu_free_entry(idx, p);
-			continue;
-		}
+			if (quota == 0 || quota == S64_MAX)
+				continue;
+			active = true;
 
-		{
-			u64 total = cpu_read_usage(cgrp);
-			u64 wbase = atomic64_read(&p->window_usage_base);
-			u64 wused;
-
-			if (cpu_debug && !total) {
-				static unsigned long last_zero;
-				if (time_after(jiffies, last_zero + 3 * HZ)) {
-					last_zero = jiffies;
-					pr_info("[droid_lkm_cpu] cgrp=%px total=0 (read fail?)\n",
-						cgrp);
-				}
-			}
-
-			if (!wbase) {
-				/* first sample: use the current total as the baseline */
-				atomic64_set(&p->window_usage_base, total);
+			/* a truncated/unresolved walk must not lower the bill */
+			if (cpu_read_usage(cgrp, &total) < 0)
+				continue;
+			last = atomic64_read(&p->window_usage_base);
+			atomic64_set(&p->window_usage_base, total);
+			if (!p->primed) {
+				p->primed = true;
 				atomic64_set(&p->window_start, now);
 				continue;
 			}
-
-			wstart = atomic64_read(&p->window_start);
-			if (wstart && now - wstart >= period) {
-				/* window ended: reset the baseline and thaw */
-				atomic64_set(&p->window_usage_base, total);
+			if (now - atomic64_read(&p->window_start) >=
+			    atomic64_read(&p->period_us)) {
 				atomic64_set(&p->window_start, now);
 				atomic64_set(&p->used_us, 0);
 				if (atomic64_read(&p->frozen)) {
 					atomic64_set(&p->frozen, 0);
-					cpu_info("cgroup %px window reset, "
-						 "SIGCONT\n", cgrp);
 					cpu_sig_cgroup(cgrp, SIGCONT);
 				}
 				continue;
 			}
-
-			wused = total >= wbase ? total - wbase : 0;
-			atomic64_set(&p->used_us, wused);
-
-			if (cpu_debug) {
-				/* rate-limited printing per cgroup */
-				static unsigned long last_dbg[8];
-				static unsigned long dbg_cg[8];
-				unsigned long cgv = (unsigned long)cgrp;
-				int slot = -1, k;
-
-				for (k = 0; k < 8; k++) {
-					if (dbg_cg[k] == cgv) {
-						slot = k;
-						break;
-					}
-					if (dbg_cg[k] == 0 && slot < 0)
-						slot = k;
-				}
-				if (slot >= 0) {
-					dbg_cg[slot] = cgv;
-					if (time_after(jiffies, last_dbg[slot] + HZ)) {
-						last_dbg[slot] = jiffies;
-						pr_info("[droid_lkm_cpu] dbg cgrp=%px window_used=%llu quota=%llu frozen=%lld\n",
-							cgrp, (unsigned long long)wused,
-							(unsigned long long)quota,
-							(long long)atomic64_read(&p->frozen));
-					}
-				}
-			}
-			if (wused >= quota && !atomic64_read(&p->frozen)) {
+			/* sum per-tick deltas: an exiting task only loses one tick */
+			used = atomic64_read(&p->used_us);
+			if (total > last)
+				used += total - last;
+			atomic64_set(&p->used_us, used);
+			if (used >= quota && !atomic64_read(&p->frozen)) {
 				atomic64_set(&p->frozen, 1);
-				cpu_warn("cgroup %px over quota (%llu >= %llu), "
-					 "SIGSTOP\n", cgrp, wused, quota);
 				cpu_sig_cgroup(cgrp, SIGSTOP);
 			}
 		}
+		mutex_unlock(&cpu_lock);
+
+		if (victim)
+			cpu_free_entry(victim_idx, victim);
+		idx = next;
 	}
 
-	schedule_delayed_work(&cpu_tick_work,
-			      msecs_to_jiffies(CPU_TICK_MS));
+	/* idle stop: cpu_max_write() and the rmdir probe restart the work */
+	if (active)
+		schedule_delayed_work(&cpu_tick_work,
+				      msecs_to_jiffies(CPU_TICK_MS));
 }
 
 /* ------------------------------------------------- cgroup_rmdir cleanup --- */
@@ -780,6 +599,7 @@ static int __nocfi ctl_rmdir_pre(struct kprobe *p, struct pt_regs *regs)
 	cp = xa_load(&cpu_xa, v);
 	if (cp) {
 		atomic_set(&cp->dead, 1);
+		schedule_delayed_work(&cpu_tick_work, 0);
 		if (cpu_debug)
 			pr_info("[droid_lkm_cpu] rmdir cgrp=%lx marked dead\n", v);
 	}
@@ -909,6 +729,10 @@ static int __init __nocfi droid_lkm_cpu_init(void)
 	}
 	memory_ss = (struct cgroup_subsys *)mem_ss_addr;
 
+	/* must exist before any file or probe can queue it */
+	INIT_DELAYED_WORK(&cpu_tick_work, cpu_tick);
+	cpu_tick_running = true;
+
 	cpu_resolve_syms();
 	cpu_layout_init();
 
@@ -926,9 +750,6 @@ static int __init __nocfi droid_lkm_cpu_init(void)
 	cpu_install_rmdir_probe();
 	cpu_sysctl_register();
 
-	INIT_DELAYED_WORK(&cpu_tick_work, cpu_tick);
-	schedule_delayed_work(&cpu_tick_work, msecs_to_jiffies(CPU_TICK_MS));
-	cpu_tick_running = true;
 
 	cpu_info("cpu.max emulation active (files=%d)\n", cpu_files_live);
 	return 0;
@@ -945,10 +766,6 @@ static void __exit __nocfi droid_lkm_cpu_exit(void)
 	struct cpu_priv *p;
 	unsigned long idx;
 
-	if (cpu_tick_running) {
-		cancel_delayed_work_sync(&cpu_tick_work);
-		cpu_tick_running = false;
-	}
 	if (ctl_rmdir_live)
 		ctl_probe_unregister(&ctl_rmdir_probe);
 	if (cpu_sysctl_hdr) {
@@ -960,6 +777,12 @@ static void __exit __nocfi droid_lkm_cpu_exit(void)
 
 	/* Remove and free one by one: drop the cgroup reference we hold first,
 	 * or the cgroup is never reclaimed (memory leak). */
+	/* files and probe are gone, so nothing can queue the work again */
+	if (cpu_tick_running) {
+		cancel_delayed_work_sync(&cpu_tick_work);
+		cpu_tick_running = false;
+	}
+
 	{
 		struct cpu_priv *victim;
 
