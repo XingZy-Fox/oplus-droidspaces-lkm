@@ -160,7 +160,7 @@ int main(void)
 	CHECK(child >= 0);
 	if (!child) { undo_decrement(); _exit(0); }
 	reap(child);
-	CHECK(semctl(semaphore, 0, GETVAL) == 5);
+	CHECK(wait_semval(5) == 5);
 	undo_decrement();
 	child = fork();
 	CHECK(child >= 0);
