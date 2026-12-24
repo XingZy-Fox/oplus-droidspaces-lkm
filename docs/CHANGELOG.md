@@ -6,6 +6,45 @@ This is the English changelog. The Chinese changelog is
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md). Version numbering rationale is
 documented there as well.
 
+## 0.2.0 - 2026-12-24
+
+### Added
+
+- Emulated idmapped mounts (`MOUNT_ATTR_IDMAP`, `:owner` binds) on kernels built
+  without `CONFIG_USER_NS`: a mount shim completes the VFS paths
+  (`inode_permission`, `security_inode_permission`, `inode_owner_or_capable`,
+  setattr/chown, `generic_fillattr`), so `stat` reports mapped uids and
+  `droidspaces check` passes Owner-mapped bind mounts.
+  - `idmap_unlock_fs` (default `f2fs,ext4`): sets `FS_ALLOW_IDMAP` on a
+    filesystem type that lacks it, leaves native ones untouched, restores on
+    unload; state is reported by the diagfs `idmap` node and documented in
+    `docs/IDMAP-UNLOCK.md`.
+- Procfs view on `CONFIG_PID_NS=n` kernels: `NSpid` lines injected into
+  `/proc/<pid>/status`, a synthesized `pid_for_children` entry, `readdir`
+  enumeration of the synthesized `pid` / `ipc` / `user` namespace entries, and
+  synthesized ns dentries cached as stable inodes so nsfd/pidfd stays valid.
+
+### Fixed
+
+- devtmpfs is not registered when the CFI bypass is unavailable, and a patched
+  `report_cfi_failure` now counts as a successful bypass; the doctor verifies
+  the actual mount instead of trusting registration.
+- New network namespaces are re-homed to the caller's userns (unprivileged
+  sysfs mounts no longer fail with EPERM).
+- vendored user namespaces: setgroups emulation, capabilities retained after
+  set-id, unresolved `cap_clear` avoided, `security_inode_killpriv` resolved at
+  runtime.
+- 5.10 build: guard the `mnt_idmapping.h` include for pre-5.12 kernels.
+- ABI: 5.15 fallback table split by android13/android14 branch; QEMU 6.12 VM
+  tests skip pidfd ns ioctls the kernel does not implement.
+- Release metadata commits use the misaka5202 identity; PR #12 credited.
+
+### Changed
+
+- Synced the cleaned docs (usage, troubleshooting, merged Anland guide) and
+  English source comments.
+- Dropped `.github/ISSUE_TEMPLATE/`.
+
 ## 0.1.30 - 2026-12-21
 
 ### Added

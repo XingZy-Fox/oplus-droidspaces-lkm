@@ -25,7 +25,7 @@
 | [Mali 命名空间修复](src/mali_nsfix/README.zh-CN.md) | 机制、实测数据、干跑诊断 |
 | [cgroup 限制](src/cgroup_limits/README.md) | pids/cpu 仿真的保证与限制 |
 | [Changelog](docs/CHANGELOG.md) | 每个版本修了什么 |
-| [新建 issue](https://github.com/misaka5202/droidspaces-lkm/issues/new/choose) | 表单会直接要够区分"构建问题"和"环境不匹配"的数据 |
+| [新建 issue](https://github.com/misaka5202/droidspaces-lkm/issues/new) | 附上 `droidspaces check` 输出与模块日志，便于区分"构建问题"和"环境不匹配" |
 | [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) | 本模块服务的容器应用 |
 | [5.x RootFS 构建仓库](https://github.com/misaka5202/Droidspaces-rootfs-Desktop-builder) | 自带合成器的桌面镜像（vkms 路线） |
 | [6.x Anland RootFS](https://github.com/misaka5202/droidspaces-anland6-rootfs) | anland 6.x 镜像（mali_nsfix 路线） |

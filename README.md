@@ -27,7 +27,7 @@
 | [Mali namespace fix](src/mali_nsfix/README.md) | mechanism, measurements, dry-run diagnostics |
 | [cgroup limits](src/cgroup_limits/README.md) | pids/cpu emulation: guarantees and limitations |
 | [Changelog](docs/CHANGELOG.md) | what each release fixed |
-| [Report an issue](https://github.com/misaka5202/droidspaces-lkm/issues/new/choose) | the form asks for exactly the data needed to tell a build problem from an environment mismatch |
+| [Report an issue](https://github.com/misaka5202/droidspaces-lkm/issues/new) | attach `droidspaces check` output and module logs so a build problem can be told from an environment mismatch |
 | [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) | the container app these modules serve |
 | [5.x RootFS builder](https://github.com/misaka5202/Droidspaces-rootfs-Desktop-builder) | self-composited desktop images (vkms route) |
 | [6.x Anland RootFS](https://github.com/misaka5202/droidspaces-anland6-rootfs) | anland 6.x images (mali_nsfix route) |
