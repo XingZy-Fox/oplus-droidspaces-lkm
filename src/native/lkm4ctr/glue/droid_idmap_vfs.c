@@ -220,6 +220,7 @@ static void (*real_setattr_copy)(struct user_namespace *, struct inode *,
 static int (*real_chown_common)(const struct path *, uid_t, gid_t);
 static long (*real_mount_setattr)(const struct pt_regs *);
 static bool (*droid_proc_ns_file_fn)(const struct file *);
+static struct file *(*droid_fget_raw_fn)(unsigned int);
 static int (*droid_security_inode_killpriv_fn)(struct user_namespace *,
 					       struct dentry *);
 static int (*droid_security_inode_permission_fn)(struct inode *, int);
@@ -667,7 +668,10 @@ static long droid_mount_setattr_idmap(const struct pt_regs *regs)
 		return -EPERM;
 
 	/* open_tree() returns an O_PATH file; fget() rejects FMODE_PATH. */
-	file = fget_raw(fd);
+	/* fget_raw() is not exported on every vendor kernel; resolve it at runtime. */
+	if (!droid_fget_raw_fn)
+		return -EOPNOTSUPP;
+	file = droid_fget_raw_fn(fd);
 	if (!file)
 		return -EBADF;
 	if (!(file->f_mode & FMODE_PATH) ||
@@ -866,6 +870,11 @@ int vns_idmap_vfs_init(void)
 	if (!droid_proc_ns_file_fn)
 		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
 			     "idmap vfs: proc_ns_file not resolved");
+	droid_fget_raw_fn =
+		(struct file *(*)(unsigned int))shadow_hook_resolve("fget_raw");
+	if (!droid_fget_raw_fn)
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
+			     "idmap vfs: fget_raw not resolved");
 	droid_security_inode_killpriv_fn =
 		(int (*)(struct user_namespace *, struct dentry *))
 		shadow_hook_resolve("security_inode_killpriv");
@@ -895,7 +904,7 @@ int vns_idmap_vfs_init(void)
 	    !real_generic_permission || !real_inode_owner_or_capable ||
 	    !real_inode_permission ||
 	    !real_inode_init_owner || !real_setattr_prepare ||
-	    !real_setattr_copy || !real_chown_common) {
+	    !real_setattr_copy || !real_chown_common || !droid_fget_raw_fn) {
 		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
 			     "idmap vfs: incomplete hook set (%d installed), disabling",
 			     installed);
@@ -925,6 +934,7 @@ void vns_idmap_vfs_exit(void)
 	}
 	droid_idmap_vfs_ready = false;
 	droid_proc_ns_file_fn = NULL;
+	droid_fget_raw_fn = NULL;
 	droid_security_inode_killpriv_fn = NULL;
 	droid_security_inode_permission_fn = NULL;
 	LKM4CTR_INFO(DROID_IDMAP_VFS_TAG, "idmap vfs shim removed");
