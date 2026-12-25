@@ -1,0 +1,77 @@
+# ORIGIN / provenance
+
+midas_nsfix 的目标代码、依据与边界，记录在此以便日后核对。
+
+## Upstream code targeted
+
+- OnePlus vendor module `oplus_bsp_midas`
+  (`vendor/oplus/kernel/cpu/midas/`):
+
+  - `v1_gki/midas_ioctl.c`, `update_or_create_entry_locked()`:
+        rcu_read_lock();
+        task = find_task_by_vpid(midas_mmap_buf.entrys[i].id[ID_TGID]);
+        rcu_read_unlock();
+        strncpy(midas_mmap_buf.entrys[i].tgid_name, task->comm, TASK_COMM_LEN);
+  - `v2/midas_cpu.c`, `update_entry_locked()`: same pattern on the per-open
+    mmap buffer.
+
+  `id[ID_TGID]` comes from `task_tgid_nr(p)`, an initial-PID-namespace value;
+  `find_task_by_vpid()` resolves through `task_active_pid_ns(current)`. For a
+  container process the lookup returns NULL and the vendor code dereferences
+  it.
+
+- The callback is registered on `android_vh_cpufreq_acct_update_power` in
+  `v1_gki/midas_dev.c` (`midas_dev_init()`), which the scheduler/cpufreq
+  accounting path calls from the timer tick.
+
+- Checked against:
+  OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750,
+  branch `oneplus/sm8750_b_16.0.0_oneplus_13`
+  (v1_gki/midas_ioctl.c, v2/midas_cpu.c, v1_gki/midas_dev.c).
+
+- This repository does not modify or link the vendor module. It only kprobes
+  `find_task_by_vpid()` and matches the caller module name prefix
+  `oplus_bsp_midas`. The replacement returns `current->group_leader`: the
+  accounting hook runs for `current` and the vendor passes `task_tgid_nr(p)`,
+  whose task is that group leader - the same pointer the host lookup yields.
+
+- Build baseline: each KMI's DDK kernel tree (CI image
+  `ghcr.io/ylarod/ddk-min:<kmi>-<ddk_release>`), same as the other modules.
+
+## Prior art
+
+- OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750 PR #11
+  ("midas: fix NULL pointer deref when tgid task is in another pid
+  namespace", by TVlad744):
+  https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750/pull/11
+  Source-level fix: guard the returned task and move the `task->comm` copy
+  under the same `rcu_read_lock()`.
+
+- mali_nsfix (this repository):
+  same standalone-.ko runtime redirect model for the Mali
+  `find_get_pid(current->tgid)` bug, including the `struct module` layout
+  tripwire, lazy module resolution and the `*_activate=0` dry-run convention.
+  midas_nsfix follows that pattern.
+
+- Dere3046/_patchHarmony PR #9
+  ("compat, ghost: eliminate find_task_by_vpid race window and prewarm ..."):
+  https://github.com/Dere3046/_patchHarmony/pull/9
+  Hooks the same `find_task_by_vpid()` function and, when the original lookup
+  returns NULL for matching vendor-module callers (the comment names
+  `oplus_bsp_midas`), returns a static dummy task ("ghost") so the caller does
+  not dereference NULL. Same hook point and caller-filter idea; midas_nsfix
+  returns the live accounting task's group leader instead of a synthetic task,
+  so it does not have to fabricate a `task_struct`.
+
+## Device context
+
+- Target device class: OnePlus Ace 6, Snapdragon SM8750, Droidspaces LKM with
+  emulated PID namespaces. Hardware verification is still pending; see the
+  README's "Risks and limits".
+
+## Why a runtime redirect
+
+- The device ships a prebuilt `oplus_bsp_midas.ko`; rebuilding it needs vendor
+  source, matching symbol CRCs and replacing the module in `vendor_dlkm`.
+- The source fix is the long-term answer; this module provides the null-deref
+  protection for the prebuilt module that is already on the device.

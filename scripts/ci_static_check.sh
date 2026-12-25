@@ -4,7 +4,7 @@
 # Covers three kinds of change:
 #     1) syntax of module/*.sh and scripts/*.sh (mksh/bash differences only show on real devices;
 #           here at least POSIX sh parsing is guaranteed);
-#     2) the mali_nsfix state parameters are documented in both the English and Chinese README;
+#     2) the mali_nsfix and midas_nsfix state parameters are documented in both the English and Chinese READMEs;
 #     3) gen_validation.py produces valid JSON on an empty artifact set.
 #
 # Non-zero exit means failure, for direct use by GitHub Actions.
@@ -38,8 +38,17 @@ for p in activate active probe_ok layout_valid driver seen hits prefix resolve_l
     grep -q "nshf_$p" src/mali_nsfix/README.zh-CN.md    || die "README.zh-CN.md 未记录 nshf_$p"
 done
 
+# 2b) midas_nsfix parameter docs are complete too (same dry-run convention).
+for p in activate active probe_ok layout_valid driver hits resolve_left; do
+    grep -q "mnsf_$p" src/midas_nsfix/README.md          || die "midas README.md 未记录 mnsf_$p"
+    grep -q "mnsf_$p" src/midas_nsfix/README.zh-CN.md    || die "midas README.zh-CN.md 未记录 mnsf_$p"
+done
+grep -q "midas_prefix" src/midas_nsfix/README.md          || die "midas README.md 未记录 midas_prefix"
+grep -q "midas_prefix" src/midas_nsfix/README.zh-CN.md    || die "midas README.zh-CN.md 未记录 midas_prefix"
+
 # 3) provenance and prior-art files
 [ -f src/mali_nsfix/ORIGIN ] || die "缺少 src/mali_nsfix/ORIGIN"
+[ -f src/midas_nsfix/ORIGIN ] || die "缺少 src/midas_nsfix/ORIGIN"
 
 # 4) the verification evidence generator runs and outputs valid JSON (also for an empty artifact set)
 tmp=$(mktemp -d 2>/dev/null) || die "mktemp 不可用"
@@ -57,6 +66,8 @@ rm -rf "$tmp"
 # 5) presence of doctor and the machine-readable status line
 grep -q 'nshf_status' module/action.sh || die "action.sh 缺少 nshf_status 输出"
 grep -q 'mali_nsfix_dryrun' module/service.sh || die "service.sh 缺少干跑开关接线"
+grep -q 'mnsf_status' module/action.sh || die "action.sh 缺少 mnsf_status 输出"
+grep -q 'midas_nsfix_dryrun' module/service.sh || die "service.sh 缺少 midas_nsfix 干跑开关接线"
 grep -q 'load_mod_retry' module/service.sh || die "service.sh 缺少有界重试 helper"
 
 # 6) pids component of droidspaces_core: no sleeping kernfs lookup in the kprobe pre-handler.

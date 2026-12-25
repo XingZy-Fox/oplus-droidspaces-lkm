@@ -16,6 +16,7 @@
 #   2) droidspaces_core - devtmpfs + IPv6 NAT + macvlan + pids/cpu/uart_guard components
 #   3) vkms             - virtual DRM device, provides /dev/dri/renderD128
 #   4) mali_nsfix       - PID namespace fix for Mali GPU contexts
+#   5) midas_nsfix      - PID namespace fix for the OnePlus oplus_bsp_midas cpufreq hook
 #
 # Role of vkms (revised after measurement)
 # ---------------------------------
@@ -157,7 +158,7 @@ dlog "route:   $ROUTE"
 # ---------------------------------------------------------------------------
 # BEGIN_KO_SWITCH_HELPERS  (scripts/ci_static_check.sh extracts this section to run
 #                            truth-table tests; do not touch this marker pair when changing the functions below)
-DSL_KO_NAMES="lkm4ctr droidspaces_core mali_nsfix vkms"
+DSL_KO_NAMES="lkm4ctr droidspaces_core mali_nsfix midas_nsfix vkms"
 # Legacy ko_switch keys: not reported as unknown modules, mapped to the droidspaces_core component blacklist.
 DSL_KO_LEGACY="devtmpfs_lkm ip6table_nat droid_lkm_cg macvlan"
 DSL_KO_SWITCH=${DSL_KO_SWITCH:-/data/adb/modules/droidspaces_lkm/ko_switch}
@@ -687,13 +688,58 @@ else
     dlog "[--]   mali_nsfix not loaded"
 fi
 
+# midas_nsfix: OnePlus oplus_bsp_midas registers midas_record_task_times() on
+# the cpufreq accounting vendor hook (timer tick) and calls
+# find_task_by_vpid(task_tgid_nr(p)). task_tgid_nr() is an init-ns value while
+# find_task_by_vpid() searches current's active ns, so for a container process
+# the lookup returns NULL and the vendor code dereferences it. This module
+# redirects midas callers to the accounting task's group leader.
+#
+# Loaded only when oplus_bsp_midas is present: the kprobe sits on a function
+# Android calls from many paths, so there is no reason to arm it on devices
+# without the vendor module. An explicit ko_switch=1 cannot make it useful
+# where the vendor module is absent.
+HAS_MIDAS=0
+if [ -d /sys/module/oplus_bsp_midas ] || lsmod 2>/dev/null | grep -q '^oplus_bsp_midas'; then
+    HAS_MIDAS=1
+fi
+if [ "$HAS_MIDAS" = "1" ]; then
+    _mds=$(ko_switch_val midas_nsfix)
+    if [ "$_mds" = "0" ]; then
+        dlog "[SKIP] midas_nsfix ${M_KO_OFF_SWITCH}"
+    elif [ -f "$MODDIR/midas_nsfix_dryrun" ]; then
+# Dry run: loaded but unarmed, for first-install validation of a new device.
+        if load_mod midas_nsfix "mnsf_activate=0"; then
+            dlog "[INFO] midas_nsfix dry-run: ${M_MIDAS_DRYRUN_OK}"
+        fi
+    else
+        load_mod midas_nsfix ""
+    fi
+else
+    dlog "$M_MIDAS_ABSENT"
+fi
+
+# midas_nsfix status: armed / dry-run / probe availability / bound driver.
+# Facts only, no conclusions.
+if mod_loaded midas_nsfix; then
+    _md_act=$(cat /sys/module/midas_nsfix/parameters/mnsf_active 2>/dev/null)
+    _md_probe=$(cat /sys/module/midas_nsfix/parameters/mnsf_probe_ok 2>/dev/null)
+    _md_drv=$(cat /sys/module/midas_nsfix/parameters/mnsf_driver 2>/dev/null)
+    case "$_md_act" in
+        1) dlog "[OK]   midas_nsfix armed (driver=${_md_drv:-?})" ;;
+        *) dlog "[WARN] midas_nsfix loaded, not armed ${M_MIDAS_NOT_ARMED} (probe_ok=${_md_probe:-?}, driver=${_md_drv:-?})" ;;
+    esac
+else
+    dlog "[--]   midas_nsfix not loaded"
+fi
+
 # Note: the boot counter is **not** cleared here.
 # service.sh only means "the module loading flow finished", not that the system came up correctly -
 # hangs after a successful load have really happened. Clearing is left to boot-completed.sh,
 # the signal that Android actually finished booting.
 
 dlog "--- lsmod ---"
-lsmod 2>/dev/null | grep -E '^(lkm4ctr|droidspaces_core|vkms|mali_nsfix)' | while read -r _l; do dlog "  $_l"; done
+lsmod 2>/dev/null | grep -E '^(lkm4ctr|droidspaces_core|vkms|mali_nsfix|midas_nsfix)' | while read -r _l; do dlog "  $_l"; done
 
 dlog "${M_LOG_CAPS}"
 unshare -pf true 2>/dev/null \
@@ -743,7 +789,7 @@ snapshot_once() {
         printf -- '-- uptime: %s\n' "$(cut -d' ' -f1 /proc/uptime 2>/dev/null)"
         printf -- '-- load  : %s\n' "$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
         printf -- '%s\n' "$M_DOC_MOD"
-        grep -E '^(lkm4ctr|droidspaces_core|vkms|mali_nsfix) ' \
+        grep -E '^(lkm4ctr|droidspaces_core|vkms|mali_nsfix|midas_nsfix) ' \
             /proc/modules 2>/dev/null \
             | awk '{printf "   %-16s ref=%-4s size=%s\n", $1, $3, $2}'
         printf -- '%s\n' "$(msg "$M_DOC_R128" "$([ -e /dev/dri/renderD128 ] && msg "$M_DOC_YES" || msg "$M_DOC_NO")")"

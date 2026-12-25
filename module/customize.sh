@@ -46,7 +46,7 @@ case "$major" in
     *)    ui_print "! ${M_KERNEL_UNSUPPORTED}: ${major:-?}" ;;
 esac
 
-ui_print "- ${M_COMPONENTS}: droidspaces_core / vkms / mali_nsfix"
+ui_print "- ${M_COMPONENTS}: droidspaces_core / vkms / mali_nsfix / midas_nsfix"
 ui_print "-                droidspaces_core: pids / cpu / uart_guard / devtmpfs / ip6nat"
 ui_print "- ${M_LOAD_STAGE}"
 
@@ -231,7 +231,7 @@ if [ -n "$INSTALL_KMI" ] && [ -d "$MODPATH/ko" ]; then
         grep -q '^mali_kbase' /proc/modules 2>/dev/null && return 0
         return 1
     }
-    for _m in lkm4ctr droidspaces_core mali_nsfix vkms; do
+    for _m in lkm4ctr droidspaces_core mali_nsfix midas_nsfix vkms; do
         if [ "$_m" = vkms ] && ! _keep_vkms; then
             ui_print "- ${M_VKMS_SKIP}"
             continue

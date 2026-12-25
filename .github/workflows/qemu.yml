@@ -221,6 +221,7 @@ jobs:
               droidspaces_core-*)  p=02 ;;
               vkms-*)              p=08 ;;
               mali_nsfix-*)        p=09 ;;
+              midas_nsfix-*)       p=10 ;;
               *)                   i=$((i + 1)); p="9$i" ;;
             esac
             cp "$f" "$MODS/$p-$n"
@@ -347,7 +348,7 @@ jobs:
           # Informational only: these depend on kernel configuration or vendor
           # symbols, so a miss in QEMU is not a regression. Components inside
           # droidspaces_core degrade independently.
-          for m in vkms mali_nsfix; do
+          for m in vkms mali_nsfix midas_nsfix; do
             grep -aE "RESULT [0-9]+-${m}-" qemu-console.log | head -1 | tr -d '\r' || true
           done
           exit $fail
@@ -518,6 +519,7 @@ jobs:
               droidspaces_core-*) p=02 ;;
               vkms-*)           p=08 ;;
               mali_nsfix-*)     p=09 ;;
+              midas_nsfix-*)    p=10 ;;
               *)                i=$((i + 1)); p="9$i" ;;
             esac
             cp "$f" "$MODS/$p-$n"

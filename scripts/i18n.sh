@@ -59,6 +59,9 @@ B_DLM_NOPROD='%s @ %s (no artifact)'
 B_MALI_NOPROD='mali_nsfix @ %s (no artifact)'
 B_MALI_FAIL='mali_nsfix @ %s (build failed, experimental module, not fatal)'
 B_MALI_NOSRC='mali_nsfix @ %s (src/mali_nsfix missing)'
+B_MIDAS_NOPROD='midas_nsfix @ %s (no artifact)'
+B_MIDAS_FAIL='midas_nsfix @ %s (build failed, experimental module, not fatal)'
+B_MIDAS_NOSRC='midas_nsfix @ %s (src/midas_nsfix missing)'
 
 # %s=KMI
 B_SYMCHECK_HEAD='=== %s symbol check ==='
@@ -109,6 +112,9 @@ zh)
     B_MALI_NOPROD='mali_nsfix @ %s (没有产物)'
     B_MALI_FAIL='mali_nsfix @ %s (编译失败，实验模块，不阻断)'
     B_MALI_NOSRC='mali_nsfix @ %s (缺少 src/mali_nsfix)'
+    B_MIDAS_NOPROD='midas_nsfix @ %s (没有产物)'
+    B_MIDAS_FAIL='midas_nsfix @ %s (编译失败，实验模块，不阻断)'
+    B_MIDAS_NOSRC='midas_nsfix @ %s (缺少 src/midas_nsfix)'
 
     B_SYMCHECK_HEAD='=== %s 符号自检 ==='
     B_SYM_BAD='%s 依赖 %s —— 部分内核不导出'

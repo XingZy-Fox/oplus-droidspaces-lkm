@@ -82,7 +82,7 @@ echo
 
 echo "=== ${M_SEC_LOAD} ==="
 if lsmod | grep -qE '^(lkm4ctr|droidspaces_core)'; then
-    lsmod | grep -E '^(lkm4ctr|droidspaces_core|vkms|mali_nsfix)'
+    lsmod | grep -E '^(lkm4ctr|droidspaces_core|vkms|mali_nsfix|midas_nsfix)'
 else
     echo "${M_NOT_LOADED}"
 fi
@@ -94,7 +94,7 @@ echo
 # entry, so the legacy switch/route/default applies.
 echo "=== ${M_SEC_KOSWITCH} ==="
 [ -r "$MODDIR/ko_switch" ] || echo "  (${M_KO_FILE_ABSENT})"
-for _kn in droidspaces_core mali_nsfix vkms; do
+for _kn in droidspaces_core mali_nsfix midas_nsfix vkms; do
     _kv=""
     if [ -r "$MODDIR/ko_switch" ]; then
         _kv=$(grep -E "^${_kn}=" "$MODDIR/ko_switch" 2>/dev/null | tail -1 | cut -d= -f2)
@@ -395,6 +395,42 @@ if [ -e /dev/mali0 ] || lsmod | grep -q '^mali_kbase'; then
     fi
 else
     echo "  [--]   ${M_MALI_NA}"
+fi
+
+# OnePlus oplus_bsp_midas: its cpufreq accounting vendor hook calls
+# find_task_by_vpid(task_tgid_nr(p)) from a possibly non-initial PID namespace
+# and dereferences the NULL it gets. midas_nsfix redirects only that module's
+# lookups to the accounting task's group leader. Devices without oplus_bsp_midas get [--], not FAIL.
+if [ -d /sys/module/oplus_bsp_midas ] || lsmod | grep -q '^oplus_bsp_midas'; then
+    if ! lsmod | grep -q '^midas_nsfix'; then
+        echo "  [FAIL] ${M_MIDAS_NOT_LOADED}"
+    else
+        _p=/sys/module/midas_nsfix/parameters
+        _act=$(cat "$_p/mnsf_active" 2>/dev/null)
+        _probe=$(cat "$_p/mnsf_probe_ok" 2>/dev/null)
+        _lay=$(cat "$_p/mnsf_layout_valid" 2>/dev/null)
+        _drv=$(cat "$_p/mnsf_driver" 2>/dev/null)
+        _hits=$(cat "$_p/mnsf_hits" 2>/dev/null)
+        # mnsf_active is int (1/0), mnsf_probe_ok / mnsf_layout_valid are bool
+        # (Y/N in sysfs). Accept both.
+        case "$_act" in
+            1|Y|y) echo "  [OK]   ${M_MIDAS_ACTIVE} (${M_MIDAS_DRIVER}=${_drv:-?})" ;;
+            *) echo "  [FAIL] ${M_MIDAS_DRY}" ;;
+        esac
+        case "$_probe" in
+            1|Y|y) echo "  [OK]   ${M_MIDAS_PROBE_OK}" ;;
+            *) echo "  [FAIL] ${M_MIDAS_PROBE_NO}" ;;
+        esac
+        case "$_lay" in
+            1|Y|y) : ;;
+            *) echo "  [FAIL] ${M_MIDAS_LAYOUT_BAD}" ;;
+        esac
+        printf "         %s\n" "$(printf "$M_MIDAS_HITS" "${_hits:-?}")"
+        # Machine-readable line: greppable by scripts and issue templates.
+        echo "  mnsf_status active=${_act:-?} probe_ok=${_probe:-?} layout=${_lay:-?} driver=${_drv:-?} hits=${_hits:-?}"
+    fi
+else
+    echo "  [--]   ${M_MIDAS_NA}"
 fi
 
 # doctor ends here; the default path continues with the log tail.

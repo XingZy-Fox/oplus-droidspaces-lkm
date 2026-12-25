@@ -25,6 +25,7 @@
 | [Technical notes](docs/TECHNICAL-NOTES.md) | namespace internals, cgroup emulation, full security notes |
 | [Development](docs/DEVELOPMENT.md) | CI workflows, module/source layout, tests |
 | [Mali namespace fix](src/mali_nsfix/README.md) | mechanism, measurements, dry-run diagnostics |
+| [midas namespace fix](src/midas_nsfix/README.md) | OnePlus `oplus_bsp_midas` cpufreq-hook crash, mechanism and dry-run diagnostics |
 | [cgroup limits](src/cgroup_limits/README.md) | pids/cpu emulation: guarantees and limitations |
 | [Changelog](docs/CHANGELOG.md) | what each release fixed |
 | [Report an issue](https://github.com/misaka5202/droidspaces-lkm/issues/new) | attach `droidspaces check` output and module logs so a build problem can be told from an environment mismatch |
@@ -49,13 +50,15 @@
 | `droidspaces_core.ko` | Everything in one module: `lkm4ctr` (PID/UTS/IPC/SYSVIPC/POSIX_MQUEUE namespaces), `devtmpfs` (filesystem registration), `ip6nat` (IPv6 NAT), `macvlan` (per-container LAN IP), `pids` + `cpu` (cgroup limit emulation), `uart_guard` (tty attribute protection) | `PID_NS` / `UTS_NS` / `IPC_NS` / `SYSVIPC` / `POSIX_MQUEUE` / `DEVTMPFS` / `IP6_NF_NAT` / `IP6_NF_TARGET_MASQUERADE` / `MACVLAN` / `CGROUP_PIDS` / `CFS_BANDWIDTH` / none (tty guard) | ✅ |
 | `vkms.ko` | Virtual DRM device, provides a render node | `DRM_VKMS` (with `DRIVER_RENDER` patch) | ⭕ |
 | `mali_nsfix.ko` | Redirects `mali_kbase`'s pid lookup so GPU contexts can be created in a PID namespace | none (fixes a driver assumption; see [its README](src/mali_nsfix/README.md)) | 🔵 |
+| `midas_nsfix.ko` | Redirects OnePlus `oplus_bsp_midas`'s cpufreq-hook pid lookup to the accounting task's group leader, so accounting a container process does not NULL-deref | none (fixes a vendor-module assumption; see [its README](src/midas_nsfix/README.md)) | 🔵 |
 
-Autoload marks: ✅ loads at boot · 🔵 loads at boot on Mali platforms only ·
+Autoload marks: ✅ loads at boot · 🔵 loads at boot when the vendor module it
+patches is present (Mali `mali_kbase`, OnePlus `oplus_bsp_midas`) ·
 ⭕ not loaded by default — create `enable_vkms` in the module directory to load
 it.
 
-**Two of the three load at boot,** subject to the platform conditions below;
-`vkms` is the exception and needs an explicit opt-in. `droidspaces_core`
+**Three of the four load at boot** (`mali_nsfix` and `midas_nsfix` only when
+their vendor module is present); `vkms` needs an explicit opt-in. `droidspaces_core`
 carries the supplementary components (`devtmpfs`, `ip6nat`, `macvlan`, `pids`,
 `cpu`, `uart_guard`) next to `lkm4ctr` in one module: each component initializes
 independently, and one that fails is skipped with a warning instead of taking
@@ -63,8 +66,10 @@ the others down.
 
 ### 1.1 Platform-dependent modules
 
-`mali_nsfix` loads automatically on Mali platforms and is skipped elsewhere. The
-decision is made from what the device reports, not from a list of vendor names.
+`mali_nsfix` loads automatically on Mali platforms and is skipped elsewhere;
+`midas_nsfix` loads only when the OnePlus `oplus_bsp_midas` module is present.
+The decisions are made from what the device reports, not from a list of vendor
+names.
 
 > [!IMPORTANT]
 > **The Android versions below describe the kernel-module (KMI) side only**,
@@ -99,6 +104,7 @@ touch /data/adb/modules/droidspaces_lkm/enable_vkms
 | Module | Loaded when | Skipped when |
 |---|---|---|
 | `mali_nsfix.ko` | `/dev/mali0` exists or `mali_kbase` is loaded | no Mali GPU present |
+| `midas_nsfix.ko` | `oplus_bsp_midas` is loaded (OnePlus devices) | no `oplus_bsp_midas` module present |
 | `vkms.ko` | `enable_vkms` exists in the module directory | always, otherwise |
 
 `mali_nsfix` is not MTK-specific: it patches a `mali_kbase` assumption, so any
@@ -121,6 +127,20 @@ What else a Mali container needs (Android-side compositor settings, `dma-buf`
 handling) is in the RootFS repository's
 [desktop and Anland guide](https://github.com/misaka5202/Droidspaces-anland6-rootfs/blob/main/docs/en/desktop-and-anland.md).
 
+`midas_nsfix` covers a OnePlus vendor-module assumption. `oplus_bsp_midas`
+registers `midas_record_task_times()` on the cpufreq accounting vendor hook;
+when the timer tick accounts a new process it calls
+`find_task_by_vpid(task_tgid_nr(p))`. `task_tgid_nr()` is an initial-namespace
+value while the lookup runs in `current`'s active namespace, so for a container
+process it returns NULL and the vendor code dereferences it. `midas_nsfix`
+redirects `oplus_bsp_midas` callers to the accounting task's group leader. It loads only
+when `oplus_bsp_midas` is present, is switched off with `midas_nsfix=0` in
+`ko_switch`, and supports the same dry run (`midas_nsfix_dryrun`,
+`mnsf_activate=0`; state `mnsf_active`, `mnsf_probe_ok`, `mnsf_layout_valid`,
+`mnsf_driver`, `mnsf_hits`, and a machine-readable `mnsf_status` line from
+`action.sh doctor`). Mechanism and limits:
+[module README](src/midas_nsfix/README.md).
+
 ### 1.2 Configuration files
 
 All configuration lives in `/data/adb/modules/droidspaces_lkm/`; edit a file and
@@ -129,10 +149,11 @@ reboot. There is no WebUI. `action.sh doctor` shows the effective state.
 | File | Values | Effect |
 |---|---|---|
 | `route` | `auto` / `anland6` / `desktop5` | Display route (also settable with `action.sh route`) |
-| `ko_switch` | one `name=0\|1` per line | Force a module on/off: `lkm4ctr`, `droidspaces_core`, `mali_nsfix`, `vkms` (legacy keys map to components) |
+| `ko_switch` | one `name=0\|1` per line | Force a module on/off: `lkm4ctr`, `droidspaces_core`, `mali_nsfix`, `midas_nsfix`, `vkms` (legacy keys map to components) |
 | `component_blacklist` | comma-separated names | Skip components of `droidspaces_core`: `lkm4ctr`, `pids`, `cpu`, `uart_guard`, `devtmpfs`, `ip6nat`, `macvlan` |
 | `enable_vkms` | file present | Load `vkms` |
 | `mali_nsfix_dryrun` | file present | Load `mali_nsfix` unarmed (`nshf_activate=0`) |
+| `midas_nsfix_dryrun` | file present | Load `midas_nsfix` unarmed (`mnsf_activate=0`) |
 | `disable_mali` / `disable_pids` / `disable_cpu` / `disable_uart_guard` | file present | Legacy switches, mapped onto the module/component switches |
 
 `ko_switch` lines override everything else; `service.sh` reads them with this
@@ -311,7 +332,9 @@ stating:
   `service.sh` passes that value explicitly.
 - Module parameters are all `0444`; nothing is runtime-writable.
 - `mali_nsfix` validates `struct module` before arming anything and refuses to
-  load if the check fails.
+  load if the check fails. `midas_nsfix` uses the same layout tripwire and, in
+  addition, redirects only callers whose return address is inside a
+  `oplus_bsp_midas*` module.
 
 The full list (cgroup references, the BUG in older pids builds, ...) is in
 [Technical notes §4](docs/TECHNICAL-NOTES.md#4-security-notes).
@@ -364,6 +387,7 @@ adapted:
 | `src/hk/` | [Dere3046/HooKern](https://github.com/Dere3046/HooKern) — kernel hook library, adapted | GPL-2.0 |
 | `uart_guard` | original | GPL-2.0 |
 | `mali_nsfix` | original (kprobes the ARM Mali DDK; see `src/mali_nsfix/ORIGIN`) | GPL-2.0 |
+| `midas_nsfix` | original (kprobes the OnePlus `oplus_bsp_midas` bug; source-level fix in OnePlusOSS PR #11; see `src/midas_nsfix/ORIGIN`) | GPL-2.0 |
 
 > [!IMPORTANT]
 > **GPL-2.0 requires source for binaries.** Every release carries

@@ -23,6 +23,7 @@
 | [技术说明](docs/TECHNICAL-NOTES.zh-CN.md) | 命名空间内部实现、cgroup 仿真、完整安全说明 |
 | [开发文档](docs/DEVELOPMENT.zh-CN.md) | CI 工作流、模块与源码结构、测试 |
 | [Mali 命名空间修复](src/mali_nsfix/README.zh-CN.md) | 机制、实测数据、干跑诊断 |
+| [midas 命名空间修复](src/midas_nsfix/README.zh-CN.md) | 一加 `oplus_bsp_midas` cpufreq 钩子崩溃的机制与干跑诊断 |
 | [cgroup 限制](src/cgroup_limits/README.md) | pids/cpu 仿真的保证与限制 |
 | [Changelog](docs/CHANGELOG.md) | 每个版本修了什么 |
 | [新建 issue](https://github.com/misaka5202/droidspaces-lkm/issues/new) | 附上 `droidspaces check` 输出与模块日志，便于区分"构建问题"和"环境不匹配" |
@@ -46,19 +47,22 @@
 | `droidspaces_core.ko` | 全部合在一个模块里：`lkm4ctr`（PID/UTS/IPC/SYSVIPC/POSIX_MQUEUE 命名空间）、`devtmpfs`（文件系统注册）、`ip6nat`（IPv6 NAT）、`macvlan`（容器独立局域网 IP）、`pids` + `cpu`（cgroup 限额仿真）、`uart_guard`（tty 属性保护） | `PID_NS` / `UTS_NS` / `IPC_NS` / `SYSVIPC` / `POSIX_MQUEUE` / `DEVTMPFS` / `IP6_NF_NAT` / `IP6_NF_TARGET_MASQUERADE` / `MACVLAN` / `CGROUP_PIDS` / `CFS_BANDWIDTH` / 无（tty 保护） | ✅ |
 | `vkms.ko` | 虚拟 DRM 设备，提供 render node | `DRM_VKMS`（含 `DRIVER_RENDER` 补丁） | ⭕ |
 | `mali_nsfix.ko` | 重定向 `mali_kbase` 的 pid 查找，使 GPU context 能在 PID 命名空间内创建 | 无（补驱动的一处假设，见[它的说明](src/mali_nsfix/README.zh-CN.md)） | 🔵 |
+| `midas_nsfix.ko` | 把一加 `oplus_bsp_midas` 在 cpufreq 统计钩子里做的 pid 查找改到当前记账任务的组长，避免容器进程记账时 NULL 解引用 | 无（补厂商模块的一处假设，见[它的说明](src/midas_nsfix/README.zh-CN.md)） | 🔵 |
 
-自动加载标记：✅ 开机加载 · 🔵 仅 Mali 平台开机加载 · ⭕ 默认不加载，
-需在模块目录创建 `enable_vkms` 才装。
+自动加载标记：✅ 开机加载 · 🔵 它所补的厂商模块存在时开机加载（Mali 的
+`mali_kbase`、一加的 `oplus_bsp_midas`）· ⭕ 默认不加载，需在模块目录创建
+`enable_vkms` 才装。
 
-**三个里有两个开机加载**（带平台条件，见下），`vkms` 是例外、需要显式开启。
+**四个里有三个开机加载**（`mali_nsfix` 与 `midas_nsfix` 仅在各自厂商模块存在时），
+`vkms` 是例外、需要显式开启。
 `droidspaces_core` 把 `lkm4ctr` 与补充组件（`devtmpfs`、`ip6nat`、`macvlan`、
 `pids`、`cpu`、`uart_guard`）合并成一个模块：每个组件独立初始化，单个失败只记
 警告并跳过，不会拖垮其余组件。
 
 ### 1.1 按平台条件加载的模块
 
-`mali_nsfix` 在 Mali 平台上自动加载，其余平台跳过。判断依据是设备实际报告的
-状态，不是厂商名列表。
+`mali_nsfix` 在 Mali 平台上自动加载，其余平台跳过；`midas_nsfix` 只在存在一加
+`oplus_bsp_midas` 模块时加载。判断依据是设备实际报告的状态，不是厂商名列表。
 
 > [!IMPORTANT]
 > **本表的 Android 版本说的是内核模块（KMI）那一侧**，与 anland6 用户态无关：
@@ -88,6 +92,7 @@ touch /data/adb/modules/droidspaces_lkm/enable_vkms
 | 模块 | 什么时候加载 | 什么时候跳过 |
 | --- | --- | --- |
 | `mali_nsfix.ko` | 存在 `/dev/mali0`，或已加载 `mali_kbase` | 设备没有 Mali GPU |
+| `midas_nsfix.ko` | 已加载 `oplus_bsp_midas`（一加设备） | 没有 `oplus_bsp_midas` 模块 |
 | `vkms.ko` | 模块目录下存在 `enable_vkms` | 其余情况一律不加载 |
 
 `mali_nsfix` 不是 MTK 专用的：它补的是 `mali_kbase` 的一处假设，任何 Mali 设备
@@ -106,6 +111,17 @@ touch /data/adb/modules/droidspaces_lkm/enable_vkms
 Mali 容器还需要什么（Android 侧合成器配置、`dma-buf` 处理），见 RootFS 仓库的
 [桌面与 Anland 指南](https://github.com/misaka5202/Droidspaces-anland6-rootfs/blob/main/docs/zh/桌面与Anland.md)。
 
+`midas_nsfix` 补的是一加厂商模块的一处假设。`oplus_bsp_midas` 把
+`midas_record_task_times()` 注册在 cpufreq 记账 vendor hook 上；timer tick
+给新进程记账时会调用 `find_task_by_vpid(task_tgid_nr(p))`。`task_tgid_nr()` 是
+初始命名空间的值，而查找用的是 `current` 的活动命名空间，容器进程两者不一致，
+查找返回 NULL 后厂商代码直接解引用。`midas_nsfix` 把 `oplus_bsp_midas` 调用者的
+查找改到当前记账任务的组长。它只在存在 `oplus_bsp_midas` 时加载，可用 `ko_switch`
+里的 `midas_nsfix=0` 关闭，同样支持干跑（`midas_nsfix_dryrun`，即
+`mnsf_activate=0`；状态 `mnsf_active`、`mnsf_probe_ok`、`mnsf_layout_valid`、
+`mnsf_driver`、`mnsf_hits`，以及 `action.sh doctor` 输出的机器可读
+`mnsf_status` 行）。机制与限制见[模块说明](src/midas_nsfix/README.zh-CN.md)。
+
 ### 1.2 配置文件
 
 所有配置都在 `/data/adb/modules/droidspaces_lkm/` 下，改完文件重启生效。
@@ -114,10 +130,11 @@ Mali 容器还需要什么（Android 侧合成器配置、`dma-buf` 处理），
 | 文件 | 取值 | 作用 |
 |---|---|---|
 | `route` | `auto` / `anland6` / `desktop5` | 显示路线（也可用 `action.sh route` 修改） |
-| `ko_switch` | 每行一个 `name=0|1` | 强制开关模块：`lkm4ctr`、`droidspaces_core`、`mali_nsfix`、`vkms`（旧键会映射到组件） |
+| `ko_switch` | 每行一个 `name=0|1` | 强制开关模块：`lkm4ctr`、`droidspaces_core`、`mali_nsfix`、`midas_nsfix`、`vkms`（旧键会映射到组件） |
 | `component_blacklist` | 逗号分隔的组件名 | 跳过 `droidspaces_core` 的组件：`lkm4ctr`、`pids`、`cpu`、`uart_guard`、`devtmpfs`、`ip6nat`、`macvlan` |
 | `enable_vkms` | 文件存在 | 加载 `vkms` |
 | `mali_nsfix_dryrun` | 文件存在 | 以不挂钩模式加载 `mali_nsfix`（`nshf_activate=0`） |
+| `midas_nsfix_dryrun` | 文件存在 | 以不挂钩模式加载 `midas_nsfix`（`mnsf_activate=0`） |
 | `disable_mali` / `disable_pids` / `disable_cpu` / `disable_uart_guard` | 文件存在 | 旧开关，映射到模块/组件开关 |
 
 `ko_switch` 里的显式值优先于其他所有设置；`service.sh` 按以下优先级读取（从高到低）：
@@ -273,6 +290,8 @@ Droidspaces 的每一项检查现在都通过，包括三项看起来模块补�
   使用 `devtmpfs_probe=2`（不装钩子），`service.sh` 仍显式传这个值。
 - 模块参数全部是 `0444`，运行期不可写。
 - `mali_nsfix` 装钩子前会自校验 `struct module` 布局，校验不过直接拒绝加载。
+  `midas_nsfix` 用同一道布局绊线，并且只重定向返回地址位于 `oplus_bsp_midas*`
+  模块内的调用者。
 
 完整清单（cgroup 引用、旧 pids 构建的 BUG 等）见
 [技术说明第 4 节](docs/TECHNICAL-NOTES.zh-CN.md#4-安全说明)。
@@ -321,6 +340,7 @@ git push origin vX.Y.Z
 | `src/hk/` | [Dere3046/HooKern](https://github.com/Dere3046/HooKern) —— 内核 hook 库，做了适配 | GPL-2.0 |
 | `uart_guard` | 原创 | GPL-2.0 |
 | `mali_nsfix` | 原创（kprobe ARM Mali DDK，见 `src/mali_nsfix/ORIGIN`） | GPL-2.0 |
+| `midas_nsfix` | 原创（kprobe 一加 `oplus_bsp_midas` 的这处 bug；源码级修复见 OnePlusOSS PR #11，见 `src/midas_nsfix/ORIGIN`） | GPL-2.0 |
 
 > [!IMPORTANT]
 > **GPL-2.0 要求分发二进制时提供对应源码。** 每个 Release 附带的

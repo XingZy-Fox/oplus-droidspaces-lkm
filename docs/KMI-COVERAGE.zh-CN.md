@@ -2,13 +2,14 @@
 
 [English](KMI-COVERAGE.md) | **简体中文**
 
-**3 个模块 × 7 个 KMI = 21/21，全部齐全。**
+**4 个模块 × 7 个 KMI = 28/28，全部齐全。**
 
 | 模块 | 12-5.10 | 13-5.10 | 13-5.15 | 14-5.15 | 14-6.1 | 15-6.6 | 16-6.12 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `droidspaces_core`（`devtmpfs`、`ip6nat`、`macvlan`、`pids`、`cpu`、`uart_guard`） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `vkms` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `mali_nsfix` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `midas_nsfix` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 下载全 KMI 合并包 `droidspaces-lkm-arm64-<version>.zip`（开机按 `osrelease` 自动选）；
 `vkms` 也在同一个包里；安装时在非 Mali 平台会跳过。
@@ -27,6 +28,7 @@
 | `vkms` | `drivers/gpu/drm/vkms/` + `DRIVER_RENDER` 补丁 + 裁掉 CRC/DEBUG_FS 依赖 |
 | `droidspaces_core` | `src/core/` + `src/native/lkm4ctr/`（上游源码已移植）  + `src/cgroup_limits/`（pids + cpu + uart_guard）+ `src/devtmpfs/` + `src/ip6nat/`（含 5.10/5.15/6.1+ 三套签名分支）+ `drivers/net/macvlan.c`（从内核树复制，由 `scripts/patch_macvlan.py` 改写）+ `src/hk/` |
 | `mali_nsfix` | `src/mali_nsfix/`（kprobe，不依赖内核版本差异；仅 Mali 平台自动加载；装钩子前自校验 `struct module` 布局） |
+| `midas_nsfix` | `src/midas_nsfix/`（kprobe，不依赖内核版本差异；只在存在一加 `oplus_bsp_midas` 模块时加载；装钩子前自校验 `struct module` 布局） |
 | `vkms` | 内核树源码 + 补丁；**默认不加载**，需在模块目录放 `enable_vkms` |
 
 ## vkms 的 DRIVER_RENDER 补丁
@@ -122,7 +124,7 @@ unzip -l droidspaces-lkm-arm64-<version>.zip | grep -oE '[a-z_0-9]+-android[0-9]
 `vmlinux` 取出可启动的 `Image`，由一个 freestanding init 逐个加载模块，并记录
 `kprobe-coverage.txt`（哪些 hook 目标能用 kprobe 挂、哪些在黑名单里、哪些必须走
 inline 路线）。核心模块集（`droidspaces_core`）在每个 KMI 上都要求加载
-成功；`vkms`、`mali_nsfix` 依赖内核配置或厂商符号，只作记录。`droidspaces_core`
+成功；`vkms`、`mali_nsfix`、`midas_nsfix` 依赖内核配置或厂商符号，只作记录。`droidspaces_core`
 内部的组件（`pids`、`cpu`、`uart_guard`、`devtmpfs`、`ip6nat`）各自独立降级，
 所以模块加载成功不代表每个组件都初始化成功。
 

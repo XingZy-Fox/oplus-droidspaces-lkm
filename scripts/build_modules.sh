@@ -310,6 +310,47 @@ fi
 
 
 # ---------------------------------------------------------------------------
+# midas_nsfix: keep the OnePlus oplus_bsp_midas cpufreq accounting hook from
+# dereferencing a NULL task inside a PID namespace
+#
+# oplus_bsp_midas registers midas_record_task_times() on the
+# android_vh_cpufreq_acct_update_power vendor hook (called from the timer-tick
+# accounting path). For a new table entry it calls
+# find_task_by_vpid(task_tgid_nr(p)): the number is an init-ns tgid, but the
+# lookup runs in current's active namespace. When a container process is being
+# accounted, the lookup returns NULL and the vendor code dereferences it.
+# This module kprobes find_task_by_vpid() and, for oplus_bsp_midas callers,
+# returns the accounting task's group leader instead - the same task the host
+# lookup gets.
+#
+# Experimental: build only, not part of the completeness assertion; a failure
+# warns without blocking the release.
+# ---------------------------------------------------------------------------
+log "=== midas_nsfix @ $KMI ==="
+MDIR="$WS/src/midas_nsfix"
+if [ -d "$MDIR" ]; then
+    find "$MDIR" -name '*.o' -delete 2>/dev/null || true
+    find "$MDIR" -name '.*.cmd' -delete 2>/dev/null || true
+    find "$MDIR" -name '*.ko' -delete 2>/dev/null || true
+    rm -f "$MDIR"/modules.order "$MDIR"/Module.symvers 2>/dev/null || true
+    if make -C "$KDIR" M="$MDIR" KCFLAGS="$GUARD_CFLAGS" modules -j"$NPROC"; then
+        if [ -f "$MDIR/midas_nsfix.ko" ]; then
+            cp "$MDIR/midas_nsfix.ko" "$OUT/midas_nsfix-$KMI.ko" && log "  [OK]"
+        else
+            warn "$(printf "$B_MIDAS_NOPROD" "$KMI")"
+        fi
+    else
+        warn "$(printf "$B_MIDAS_FAIL" "$KMI")"
+    fi
+    find "$MDIR" -name '*.o' -delete 2>/dev/null || true
+    find "$MDIR" -name '.*.cmd' -delete 2>/dev/null || true
+    find "$MDIR" -name '*.ko' -delete 2>/dev/null || true
+    rm -f "$MDIR"/modules.order "$MDIR"/Module.symvers 2>/dev/null || true
+else
+    warn "$(printf "$B_MIDAS_NOSRC" "$KMI")"
+fi
+
+# ---------------------------------------------------------------------------
 # Slim the artifacts: only drop debug info with -g
 #
 # Most of a .ko is debug_info: devtmpfs_lkm.ko measured 1,294,032 B -> 186,536 B

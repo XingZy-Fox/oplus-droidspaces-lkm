@@ -473,7 +473,7 @@ jobs:
           #
           # One all-KMI zip per module for manual insmod users. They land in
           # dist like the main package and release.yml uploads them too.
-          for _m in droidspaces_core mali_nsfix vkms; do
+          for _m in droidspaces_core mali_nsfix midas_nsfix vkms; do
             _mz="$GITHUB_WORKSPACE/dist/${_m}-arm64${VERSUF}.zip"
             ( cd "$STAGE/ko" && zip -qr1 "$_mz" ${_m}-*.ko )
             echo "=== ${_m} (all KMIs) ==="
@@ -528,6 +528,13 @@ jobs:
         with:
           name: mali_nsfix
           path: dist/mali_nsfix-*.zip
+          if-no-files-found: error
+
+      - name: Upload midas_nsfix
+        uses: actions/upload-artifact@v7
+        with:
+          name: midas_nsfix
+          path: dist/midas_nsfix-*.zip
           if-no-files-found: error
 
       - name: Upload vkms

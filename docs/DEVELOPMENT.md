@@ -73,6 +73,7 @@ src/
 ├── devtmpfs/       the devtmpfs component
 ├── ip6nat/         the ip6nat component (IPv6 NAT)
 ├── mali_nsfix/     Mali namespace fix
+├── midas_nsfix/    OnePlus oplus_bsp_midas namespace fix
 ├── health/         on-device checks
 ├── kprobe_probe/   symbol-resolution probe module
 ├── abi_probe/      ABI offset probe module

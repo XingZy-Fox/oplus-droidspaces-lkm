@@ -2,13 +2,14 @@
 
 **English** | [简体中文](KMI-COVERAGE.zh-CN.md)
 
-**3 modules × 7 KMIs = 21/21, all present.**
+**4 modules × 7 KMIs = 28/28, all present.**
 
 | Module | 12-5.10 | 13-5.10 | 13-5.15 | 14-5.15 | 14-6.1 | 15-6.6 | 16-6.12 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `droidspaces_core` (`devtmpfs`, `ip6nat`, `macvlan`, `pids`, `cpu`, `uart_guard`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `vkms` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `mali_nsfix` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `midas_nsfix` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 Download the combined `droidspaces-lkm-arm64-<version>.zip` (picks the right build at boot
 from the kernel release). `vkms` is in the same package; the installer skips it on non-Mali platforms.
@@ -28,6 +29,7 @@ Every KMI is compiled against **its own kernel tree** (the DDK image's
 | `vkms` | `drivers/gpu/drm/vkms/` + the `DRIVER_RENDER` patch + CRC/DEBUG_FS stubbing |
 | `droidspaces_core` | `src/core/` + `src/native/lkm4ctr/` (vendored upstream) + `src/cgroup_limits/` (pids + cpu + uart_guard) + `src/devtmpfs/` + `src/ip6nat/` (three signature branches: 5.10 / 5.15 / 6.1+) + `drivers/net/macvlan.c` (copied from the kernel tree, rewritten by `scripts/patch_macvlan.py`) + `src/hk/` |
 | `mali_nsfix` | `src/mali_nsfix/` (kprobe, no version-dependent code; auto-loads on Mali only; self-checks the `struct module` layout before arming) |
+| `midas_nsfix` | `src/midas_nsfix/` (kprobe, no version-dependent code; loads only when the OnePlus `oplus_bsp_midas` module is present; self-checks the `struct module` layout before arming) |
 | `vkms` | kernel-tree source + patch; **not loaded by default**, needs `enable_vkms` |
 
 ## The vkms `DRIVER_RENDER` patch
@@ -132,8 +134,8 @@ derives a bootable `Image` from the DDK `vmlinux`, loads every module through a
 freestanding init and records `kprobe-coverage.txt` (which hook targets can be
 attached with a kprobe, which are blacklisted and which need the inline route).
 The required module set (`droidspaces_core`) must load on
-every KMI; `vkms` and `mali_nsfix` depend on the kernel configuration or vendor
-symbols and are only recorded. Components inside `droidspaces_core` (`lkm4ctr`, `pids`,
+every KMI; `vkms`, `mali_nsfix` and `midas_nsfix` depend on the kernel
+configuration or vendor symbols and are only recorded. Components inside `droidspaces_core` (`lkm4ctr`, `pids`,
 `cpu`, `uart_guard`, `devtmpfs`, `ip6nat`, `macvlan`) degrade independently, so a loaded
 module does not prove every component initialized.
 

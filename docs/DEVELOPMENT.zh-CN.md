@@ -68,6 +68,7 @@ src/
 ├── devtmpfs/       devtmpfs 组件
 ├── ip6nat/         ip6nat 组件（IPv6 NAT）
 ├── mali_nsfix/     Mali 命名空间修复
+├── midas_nsfix/    一加 oplus_bsp_midas 命名空间修复
 ├── health/         设备端自检
 ├── kprobe_probe/   符号解析探针模块
 ├── abi_probe/      ABI 偏移探针模块
