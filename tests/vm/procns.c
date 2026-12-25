@@ -183,6 +183,28 @@ static void check_ns_stability(void)
 		check_ns_stable(names[i]);
 }
 
+/* The id-map files resolve relative to a /proc/<pid> directory fd too. */
+static void check_idmap_dfd(void)
+{
+	char buf[256];
+	int dfd, fd;
+	ssize_t n;
+
+	dfd = open("/proc/self", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	CHECK(dfd >= 0);
+	fd = openat(dfd, "uid_map", O_RDONLY | O_CLOEXEC);
+	CHECK(fd >= 0);
+	n = read(fd, buf, sizeof(buf) - 1);
+	CHECK(n > 0);
+	close(fd);
+	fd = openat(dfd, "gid_map", O_RDONLY | O_CLOEXEC);
+	CHECK(fd >= 0);
+	n = read(fd, buf, sizeof(buf) - 1);
+	CHECK(n > 0);
+	close(fd);
+	close(dfd);
+}
+
 int main(void)
 {
 	int expected[4] = { (int)getpid(), (int)getpid(), (int)getpgrp(),
@@ -195,6 +217,7 @@ int main(void)
 	check_ns_link("/proc/self/ns/pid_for_children");
 	check_ns_listing();
 	check_ns_stability();
+	check_idmap_dfd();
 
 	/* Nested pid namespace: the grandchild is pid 1 in the new namespace
 	 * and its pid struct carries two levels, so every NS* line must list

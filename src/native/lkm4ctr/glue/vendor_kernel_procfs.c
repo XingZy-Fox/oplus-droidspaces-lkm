@@ -35,6 +35,8 @@
 #include <linux/uaccess.h>
 #include <linux/ctype.h>
 #include <linux/fcntl.h>
+#include <linux/file.h>
+#include <linux/fs_struct.h>
 #include <linux/magic.h>
 #include <linux/module.h>
 #include <linux/namei.h>
@@ -980,6 +982,38 @@ static pid_t vns_resolve_ns_pid(const char *comp)
 
 
 /*
+ * Resolve the pid directory an open directory fd refers to, for the
+ * dirfd-relative form of the id-map open (e.g. bwrap's
+ * openat(proc_self_fd, "uid_map", O_RDWR)).
+ */
+static pid_t vns_resolve_dfd_pid(int dfd)
+{
+	struct dentry *dentry;
+	struct fd f = { 0 };
+	pid_t pid = 0;
+	bool put = false;
+
+	if (dfd == AT_FDCWD) {
+		dentry = current->fs->pwd.dentry;
+	} else {
+		f = fdget(dfd);
+		if (!f.file)
+			return 0;
+		dentry = f.file->f_path.dentry;
+		put = true;
+	}
+
+	if (dentry && dentry->d_sb &&
+	    dentry->d_sb->s_magic == PROC_SUPER_MAGIC &&
+	    vns_component_is_pid_dir(dentry->d_name.name))
+		pid = vns_resolve_ns_pid(dentry->d_name.name);
+
+	if (put)
+		fdput(f);
+	return pid;
+}
+
+/*
  * /proc/<pid>/{uid_map,gid_map,projid_map,setgroups} fabrication on kernels
  * genuinely missing CONFIG_USER_NS: fs/proc/base.c only wires up these
  * per-pid dentries "#ifdef CONFIG_USER_NS", so:
@@ -1040,14 +1074,14 @@ static bool vns_path_wants_idmap(int dfd, const char __user *upath,
 		return false;
 
 	/*
-	 * A bare leaf name (no directory prefix) would need to be resolved
-	 * relative to whatever pid directory @dfd itself is already open on
-	 * -- rare in practice (every observed caller uses a full
-	 * "/proc/<pid>/..." path) and not worth the extra dentry-to-pid
-	 * lookup complexity; fall through to the real -ENOENT for that case.
+	 * A bare leaf name (no directory prefix) is resolved relative to
+	 * the pid directory @dfd is already open on, e.g. bwrap's
+	 * openat(proc_self_fd, "uid_map", O_RDWR).
 	 */
-	if (!slash)
-		return false;
+	if (!slash) {
+		*out_pid = vns_resolve_dfd_pid(dfd);
+		return *out_pid > 0;
+	}
 
 	*slash = '\0';
 	dir_last = strrchr(buf, '/');
