@@ -1,0 +1,10 @@
+# Per-module load switches (one name=0|1 per line).
+# 1 = load, 0 = skip; a missing key falls back to route/default.
+# Names: lkm4ctr droidspaces_core mali_nsfix vkms
+# Legacy keys mapped to droidspaces_core components:
+#   devtmpfs_lkm ip6table_nat droid_lkm_cg macvlan
+# All keys are commented out by default so route/default logic applies.
+#lkm4ctr=1
+#droidspaces_core=1
+#mali_nsfix=1
+#vkms=1

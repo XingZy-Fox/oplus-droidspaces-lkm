@@ -184,6 +184,15 @@ printf '%s\n' "$ROUTE" > "$ROUTE_FILE" 2>/dev/null
 ui_print "- $(printf "$M_ROUTE_SET" "$ROUTE")"
 ui_print "- ${M_ROUTE_CHANGE}"
 
+# Per-module load switches: keep an existing user file across upgrades.
+# The packaged file is a comment-only template, so a fresh install still
+# follows route/default for every module.
+KO_SWITCH_FILE="${MODPATH:-.}/ko_switch"
+KO_SWITCH_OLD=/data/adb/modules/droidspaces_lkm/ko_switch
+if [ -f "$KO_SWITCH_OLD" ] && [ "$KO_SWITCH_OLD" != "$KO_SWITCH_FILE" ]; then
+    cp -f "$KO_SWITCH_OLD" "$KO_SWITCH_FILE" 2>/dev/null
+fi
+
 # ---------------------------------------------------------------------------
 # lkm/ candidate set and an install-time load attempt
 #

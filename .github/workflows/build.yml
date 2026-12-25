@@ -355,8 +355,9 @@ jobs:
           cp module/module.prop module/customize.sh module/post-fs-data.sh module/service.sh \
           module/uninstall.sh module/action.sh module/boot-completed.sh module/i18n.sh \
           module/kmi.sh module/ko.sh "$STAGE/"
-          # default display-route config
+          # default display-route and per-module switch config
           cp module/route "$STAGE/route"
+          cp module/ko_switch "$STAGE/ko_switch"
           # Verification evidence ships with the package: users can check binary hashes and the source commit.
           # Validation evidence ships too: from the zip alone a user can check
           # the binary hashes against the producing commit.
