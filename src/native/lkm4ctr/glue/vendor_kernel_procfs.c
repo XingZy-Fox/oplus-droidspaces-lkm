@@ -57,13 +57,6 @@
 #include "lkm4ctr_compat.h"
 #include "lkm4ctr_log.h"
 
-/* Linux 6.12 folds struct fd into a tagged word and adds fd_file(). */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
-#define vns_fd_file(f)	fd_file(f)
-#else
-#define vns_fd_file(f)	((f).file)
-#endif
-
 #define VNS_PROC_NS_IPC_NAME	"ipc"
 #define VNS_PROC_NS_PID_NAME	"pid"
 #define VNS_PROC_NS_PID_FOR_CHILDREN_NAME	"pid_for_children"
@@ -996,18 +989,20 @@ static pid_t vns_resolve_ns_pid(const char *comp)
 static pid_t vns_resolve_dfd_pid(int dfd)
 {
 	struct dentry *dentry;
-	struct fd f = { 0 };
+	struct file *file = NULL;
 	pid_t pid = 0;
-	bool put = false;
 
 	if (dfd == AT_FDCWD) {
 		dentry = current->fs->pwd.dentry;
 	} else {
-		f = fdget(dfd);
-		if (!vns_fd_file(f))
+		/*
+		 * fget_raw(), not fdget(): callers pass O_PATH directory fds
+		 * and fdget() refuses FMODE_PATH files.
+		 */
+		file = fget_raw(dfd);
+		if (!file)
 			return 0;
-		dentry = vns_fd_file(f)->f_path.dentry;
-		put = true;
+		dentry = file->f_path.dentry;
 	}
 
 	if (dentry && dentry->d_sb &&
@@ -1015,8 +1010,8 @@ static pid_t vns_resolve_dfd_pid(int dfd)
 	    vns_component_is_pid_dir(dentry->d_name.name))
 		pid = vns_resolve_ns_pid(dentry->d_name.name);
 
-	if (put)
-		fdput(f);
+	if (file)
+		fput(file);
 	return pid;
 }
 
