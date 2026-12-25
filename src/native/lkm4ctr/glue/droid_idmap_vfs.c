@@ -229,6 +229,32 @@ static int (*droid_notify_change_fn)(struct user_namespace *, struct dentry *,
 				     struct iattr *, struct inode **);
 static int (*droid_break_lease_fn)(struct inode *, unsigned int, unsigned int);
 
+/*
+ * __nocfi: these helpers are resolved by name and called indirectly; keep
+ * them out of the function-pointer CFI checks on legacy Clang CFI kernels.
+ */
+static int __nocfi droid_inode_newsize_ok_call(const struct inode *inode,
+					       loff_t size)
+{
+	return droid_inode_newsize_ok_fn(inode, size);
+}
+
+static int __nocfi droid_notify_change_call(struct user_namespace *mnt_userns,
+					    struct dentry *dentry,
+					    struct iattr *attr,
+					    struct inode **delegated_inode)
+{
+	return droid_notify_change_fn(mnt_userns, dentry, attr,
+				      delegated_inode);
+}
+
+static int __nocfi droid_break_lease_call(struct inode *inode,
+					 unsigned int type,
+					 unsigned int flags)
+{
+	return droid_break_lease_fn(inode, type, flags);
+}
+
 static void droid_hook_generic_fillattr(struct user_namespace *mnt_userns,
 					struct inode *inode,
 					struct kstat *stat)
@@ -459,7 +485,8 @@ static int droid_hook_setattr_prepare(struct user_namespace *mnt_userns,
 
 	if (ia_valid & ATTR_SIZE) {
 		if (droid_inode_newsize_ok_fn) {
-			int error = droid_inode_newsize_ok_fn(inode, attr->ia_size);
+			int error = droid_inode_newsize_ok_call(inode,
+								attr->ia_size);
 
 			if (error)
 				return error;
@@ -577,7 +604,7 @@ static int droid_break_deleg_wait(struct inode **delegated_inode)
 
 	if (droid_break_lease_fn && inode->i_flctx &&
 	    !list_empty_careful(&inode->i_flctx->flc_lease))
-		ret = droid_break_lease_fn(inode, O_WRONLY, FL_DELEG);
+		ret = droid_break_lease_call(inode, O_WRONLY, FL_DELEG);
 	iput(inode);
 	*delegated_inode = NULL;
 	return ret;
@@ -627,8 +654,9 @@ retry_deleg:
 				       vfsgid_into_kgid(newattrs.ia_vfsgid)));
 	if (!error)
 		error = droid_notify_change_fn ?
-			droid_notify_change_fn(mnt_userns, path->dentry, &newattrs,
-					       &delegated_inode) : -EOPNOTSUPP;
+			droid_notify_change_call(mnt_userns, path->dentry,
+						 &newattrs, &delegated_inode) :
+			-EOPNOTSUPP;
 	inode_unlock(inode);
 	if (delegated_inode) {
 		error = droid_break_deleg_wait(&delegated_inode);

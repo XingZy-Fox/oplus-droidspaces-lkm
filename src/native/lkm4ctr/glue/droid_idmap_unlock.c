@@ -104,6 +104,13 @@ static void __nocfi droid_idmap_write_flags(struct file_system_type *fs, int fla
 		droid_idmap_set_rw(start, pages);
 	WRITE_ONCE(fs->fs_flags, flags);
 }
+
+/* __nocfi: droid_get_fs_type is resolved by name and called indirectly. */
+static struct file_system_type *__nocfi
+droid_idmap_get_fs_type(const char *name)
+{
+	return droid_get_fs_type ? droid_get_fs_type(name) : NULL;
+}
 #endif /* DROID_IDMAP_UNLOCK_BUILT */
 
 int vns_idmap_unlock_init(void)
@@ -170,7 +177,7 @@ int vns_idmap_unlock_init(void)
 			continue;
 		}
 
-		fs = droid_get_fs_type(tok);
+		fs = droid_idmap_get_fs_type(tok);
 		entry = &droid_idmap_entries[droid_idmap_entry_count];
 		memset(entry, 0, sizeof(*entry));
 		strscpy(entry->name, tok, sizeof(entry->name));
