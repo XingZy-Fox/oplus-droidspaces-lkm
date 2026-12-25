@@ -50,6 +50,7 @@
 #endif
 
 typedef int (*droid_set_memory_rw_fn)(unsigned long addr, int numpages);
+typedef struct file_system_type *(*droid_get_fs_type_fn)(const char *name);
 
 struct droid_idmap_fs_entry {
 	struct file_system_type	*fs;
@@ -74,6 +75,7 @@ static bool droid_idmap_active;
 static bool droid_idmap_attempted;
 static bool droid_idmap_set_rw_resolved;
 static droid_set_memory_rw_fn droid_idmap_set_rw;
+static droid_get_fs_type_fn droid_get_fs_type;
 
 static void droid_idmap_clear_entries(void)
 {
@@ -131,6 +133,15 @@ int vns_idmap_unlock_init(void)
 	droid_idmap_set_rw = (droid_set_memory_rw_fn)
 		shadow_hook_resolve("set_memory_rw");
 	droid_idmap_set_rw_resolved = droid_idmap_set_rw != NULL;
+	droid_get_fs_type = (droid_get_fs_type_fn)
+		shadow_hook_resolve("get_fs_type");
+	if (!droid_get_fs_type) {
+		LKM4CTR_WARN(DROID_IDMAP_UNLOCK_TAG,
+			     "idmap unlock skipped: get_fs_type not resolved");
+		droid_idmap_attempted = false;
+		mutex_unlock(&droid_idmap_unlock_lock);
+		return 0;
+	}
 
 	list = kstrdup(idmap_unlock_fs, GFP_KERNEL);
 	if (!list) {
@@ -159,7 +170,7 @@ int vns_idmap_unlock_init(void)
 			continue;
 		}
 
-		fs = get_fs_type(tok);
+		fs = droid_get_fs_type(tok);
 		entry = &droid_idmap_entries[droid_idmap_entry_count];
 		memset(entry, 0, sizeof(*entry));
 		strscpy(entry->name, tok, sizeof(entry->name));
@@ -235,6 +246,7 @@ void vns_idmap_unlock_exit(void)
 	droid_idmap_clear_entries();
 	droid_idmap_active = false;
 	droid_idmap_attempted = false;
+	droid_get_fs_type = NULL;
 	mutex_unlock(&droid_idmap_unlock_lock);
 #endif
 }

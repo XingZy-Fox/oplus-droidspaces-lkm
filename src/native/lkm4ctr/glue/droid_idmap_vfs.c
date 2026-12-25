@@ -224,6 +224,10 @@ static struct file *(*droid_fget_raw_fn)(unsigned int);
 static int (*droid_security_inode_killpriv_fn)(struct user_namespace *,
 					       struct dentry *);
 static int (*droid_security_inode_permission_fn)(struct inode *, int);
+static int (*droid_inode_newsize_ok_fn)(const struct inode *, loff_t);
+static int (*droid_notify_change_fn)(struct user_namespace *, struct dentry *,
+				     struct iattr *, struct inode **);
+static int (*droid_break_lease_fn)(struct inode *, unsigned int, unsigned int);
 
 static void droid_hook_generic_fillattr(struct user_namespace *mnt_userns,
 					struct inode *inode,
@@ -454,10 +458,12 @@ static int droid_hook_setattr_prepare(struct user_namespace *mnt_userns,
 		return real_setattr_prepare(mnt_userns, dentry, attr);
 
 	if (ia_valid & ATTR_SIZE) {
-		int error = inode_newsize_ok(inode, attr->ia_size);
+		if (droid_inode_newsize_ok_fn) {
+			int error = droid_inode_newsize_ok_fn(inode, attr->ia_size);
 
-		if (error)
-			return error;
+			if (error)
+				return error;
+		}
 	}
 
 	if (ia_valid & ATTR_FORCE)
@@ -564,6 +570,19 @@ static inline bool droid_setattr_vfsgid(struct iattr *attr, kgid_t kgid)
 	return true;
 }
 
+static int droid_break_deleg_wait(struct inode **delegated_inode)
+{
+	struct inode *inode = *delegated_inode;
+	int ret = 0;
+
+	if (droid_break_lease_fn && inode->i_flctx &&
+	    !list_empty_careful(&inode->i_flctx->flc_lease))
+		ret = droid_break_lease_fn(inode, O_WRONLY, FL_DELEG);
+	iput(inode);
+	*delegated_inode = NULL;
+	return ret;
+}
+
 static int droid_hook_chown_common(const struct path *path, uid_t user,
 				   gid_t group)
 {
@@ -607,11 +626,12 @@ retry_deleg:
 		droid_idmap_kgid_to_fs(mnt_userns, fs_userns,
 				       vfsgid_into_kgid(newattrs.ia_vfsgid)));
 	if (!error)
-		error = notify_change(mnt_userns, path->dentry, &newattrs,
-				      &delegated_inode);
+		error = droid_notify_change_fn ?
+			droid_notify_change_fn(mnt_userns, path->dentry, &newattrs,
+					       &delegated_inode) : -EOPNOTSUPP;
 	inode_unlock(inode);
 	if (delegated_inode) {
-		error = break_deleg_wait(&delegated_inode);
+		error = droid_break_deleg_wait(&delegated_inode);
 		if (!error)
 			goto retry_deleg;
 	}
@@ -887,6 +907,25 @@ int vns_idmap_vfs_init(void)
 	if (!droid_security_inode_permission_fn)
 		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
 			     "idmap vfs: security_inode_permission not exported; owner-mapped permission skips it");
+	droid_inode_newsize_ok_fn =
+		(int (*)(const struct inode *, loff_t))
+		shadow_hook_resolve("inode_newsize_ok");
+	if (!droid_inode_newsize_ok_fn)
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
+			     "idmap vfs: inode_newsize_ok not resolved");
+	droid_notify_change_fn =
+		(int (*)(struct user_namespace *, struct dentry *,
+			 struct iattr *, struct inode **))
+		shadow_hook_resolve("notify_change");
+	if (!droid_notify_change_fn)
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
+			     "idmap vfs: notify_change not resolved");
+	droid_break_lease_fn =
+		(int (*)(struct inode *, unsigned int, unsigned int))
+		shadow_hook_resolve("__break_lease");
+	if (!droid_break_lease_fn)
+		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
+			     "idmap vfs: __break_lease not resolved; chown skips delegation wait");
 
 	for (i = 0; i < ARRAY_SIZE(droid_idmap_hooks); i++) {
 		int ret = shadow_hook_install(&droid_idmap_hooks[i]);
@@ -904,7 +943,8 @@ int vns_idmap_vfs_init(void)
 	    !real_generic_permission || !real_inode_owner_or_capable ||
 	    !real_inode_permission ||
 	    !real_inode_init_owner || !real_setattr_prepare ||
-	    !real_setattr_copy || !real_chown_common || !droid_fget_raw_fn) {
+	    !real_setattr_copy || !real_chown_common || !droid_fget_raw_fn ||
+	    !droid_inode_newsize_ok_fn || !droid_notify_change_fn) {
 		LKM4CTR_WARN(DROID_IDMAP_VFS_TAG,
 			     "idmap vfs: incomplete hook set (%d installed), disabling",
 			     installed);
@@ -937,6 +977,9 @@ void vns_idmap_vfs_exit(void)
 	droid_fget_raw_fn = NULL;
 	droid_security_inode_killpriv_fn = NULL;
 	droid_security_inode_permission_fn = NULL;
+	droid_inode_newsize_ok_fn = NULL;
+	droid_notify_change_fn = NULL;
+	droid_break_lease_fn = NULL;
 	LKM4CTR_INFO(DROID_IDMAP_VFS_TAG, "idmap vfs shim removed");
 }
 
