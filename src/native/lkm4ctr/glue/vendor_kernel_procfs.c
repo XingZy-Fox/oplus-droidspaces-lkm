@@ -57,6 +57,13 @@
 #include "lkm4ctr_compat.h"
 #include "lkm4ctr_log.h"
 
+/* Linux 6.12 folds struct fd into a tagged word and adds fd_file(). */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+#define vns_fd_file(f)	fd_file(f)
+#else
+#define vns_fd_file(f)	((f).file)
+#endif
+
 #define VNS_PROC_NS_IPC_NAME	"ipc"
 #define VNS_PROC_NS_PID_NAME	"pid"
 #define VNS_PROC_NS_PID_FOR_CHILDREN_NAME	"pid_for_children"
@@ -997,9 +1004,9 @@ static pid_t vns_resolve_dfd_pid(int dfd)
 		dentry = current->fs->pwd.dentry;
 	} else {
 		f = fdget(dfd);
-		if (!f.file)
+		if (!vns_fd_file(f))
 			return 0;
-		dentry = f.file->f_path.dentry;
+		dentry = vns_fd_file(f)->f_path.dentry;
 		put = true;
 	}
 
