@@ -6,6 +6,29 @@ This is the English changelog. The Chinese changelog is
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md). Version numbering rationale is
 documented there as well.
 
+## 0.2.2 - 2026-12-25
+
+### Fixed
+
+- idmapped mounts: id-map procfs files (`uid_map`, `gid_map`, `projid_map`,
+  `setgroups`) opened relative to an O_PATH `/proc/<pid>` directory fd (for
+  example bubblewrap's `openat(fd, "uid_map", ...)`) are now synthesized too;
+  the directory fd is resolved with `fget_raw()` on every supported KMI,
+  fixing `bwrap: setting up uid map: No such file or directory` (#14).
+- Symbols (#15): `get_fs_type`, `inode_newsize_ok`, `notify_change` and
+  `__break_lease` are resolved at runtime instead of being linked as undefined
+  symbols, so the module loads on vendor kernels that do not export them. The
+  resolved helpers are called through `__nocfi` wrappers to avoid legacy Clang
+  CFI panics on 5.15 kernels.
+
+### Changed
+
+- Module package ships a default comment-only `ko_switch` template; the action
+  page no longer reports the file as absent, and an existing user copy is
+  preserved across upgrades.
+- VM test `procns` now also covers dirfd-relative id-map opens
+  (`openat(dirfd, "uid_map" | "gid_map")`).
+
 ## 0.2.1 - 2026-12-24
 
 ### Fixed

@@ -15,6 +15,27 @@
 `10001`–`10003` 这种小数字；如果新版本还用 `100`，KernelSU 更新器会认为
 100 < 10003 而不推送更新。日期编码天然单调递增，不会再因为版本号重置而倒退。
 
+## v0.2.2 - 2026-12-25
+
+### 修复
+
+- **idmapped mount**：通过 O_PATH 的 `/proc/<pid>` 目录 fd 相对打开 id-map 文件
+  （`uid_map` / `gid_map` / `projid_map` / `setgroups`，例如 bubblewrap 的
+  `openat(fd, "uid_map", ...)`）现在也会被合成；目录 fd 在所有支持的 KMI 上
+  改用 `fget_raw()` 解析，修复 `bwrap: setting up uid map: No such file or
+  directory`（#14）。
+- **符号兼容（#15）**：`get_fs_type`、`inode_newsize_ok`、`notify_change`、
+  `__break_lease` 改为运行期解析，不再作为未定义符号链接，内核不导出这些符号的
+  厂商内核也能加载；解析出的函数通过 `__nocfi` 包装调用，避免 5.15 legacy
+  Clang CFI 的间接调用 panic。
+
+### 变更
+
+- 模块包新增默认 `ko_switch` 模板（仅注释）；action 页面不再提示文件不存在，
+  升级时保留用户已有的 `ko_switch`。
+- VM 测试 `procns` 增加 dirfd 相对的 id-map 打开用例
+  （`openat(dirfd, "uid_map" / "gid_map")`）。
+
 ## v0.2.1 - 2026-12-24
 
 ### 修复
