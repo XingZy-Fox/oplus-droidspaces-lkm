@@ -36,6 +36,8 @@
 #include <linux/ctype.h>
 #include <linux/fcntl.h>
 #include <linux/file.h>
+#include <linux/rcupdate.h>
+#include <linux/fdtable.h>
 #include <linux/fs_struct.h>
 #include <linux/magic.h>
 #include <linux/module.h>
@@ -45,6 +47,7 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/lockdep.h>
 #include <linux/version.h>
 #include <linux/user_namespace.h>
 #include <asm/ptrace.h>
@@ -82,6 +85,8 @@ typedef int (*vns_proc_kern_path_fn_t)(const char *, unsigned int,
 typedef void (*vns_proc_path_put_fn_t)(const struct path *);
 typedef void (*vns_proc_evict_inode_fn_t)(struct inode *);
 
+typedef struct file *(*vns_proc_fget_raw_fn_t)(unsigned int);
+
 #define VNS_PROCFS_INODE_PIN_HASH_BITS 6
 #define VNS_PROCFS_TASK_PID_HASH_BITS 6
 
@@ -102,6 +107,7 @@ static vns_proc_get_task_pid_fn_t vns_proc_get_task_pid_real;
 static vns_proc_kern_path_fn_t vns_proc_kern_path_real;
 static vns_proc_path_put_fn_t vns_proc_path_put_real;
 static vns_proc_evict_inode_fn_t vns_proc_evict_inode_real;
+static vns_proc_fget_raw_fn_t vns_proc_fget_raw_real;
 static bool vns_proc_native_ipc_ns;
 static bool vns_proc_ns_entry_fallback_ready;
 static DEFINE_HASHTABLE(vns_procfs_inode_pins,
@@ -594,6 +600,8 @@ void vns_procfs_compat_resolve(void)
 		shadow_hook_resolve("path_put");
 	vns_proc_evict_inode_real = (vns_proc_evict_inode_fn_t)
 		shadow_hook_resolve("proc_evict_inode");
+	vns_proc_fget_raw_real = (vns_proc_fget_raw_fn_t)
+		shadow_hook_resolve("fget_raw");
 	vns_proc_ns_entry_fallback_ready = vns_proc_ns_instantiate_real &&
 		vns_proc_kern_path_real && vns_proc_path_put_real &&
 		vns_proc_evict_inode_real;
@@ -986,6 +994,38 @@ static pid_t vns_resolve_ns_pid(const char *comp)
  * dirfd-relative form of the id-map open (e.g. bwrap's
  * openat(proc_self_fd, "uid_map", O_RDWR)).
  */
+static struct file *__nocfi vns_proc_fget_raw_call(unsigned int fd)
+{
+	struct file *f;
+	struct files_struct *files;
+	struct fdtable *fdt;
+
+	if (vns_proc_fget_raw_real)
+		return vns_proc_fget_raw_real(fd);
+
+	/*
+	 * fget_raw() is not exported on every vendor kernel (issue #15).
+	 * Fall back to a direct fdtable lookup under files->file_lock so
+	 * the table and the file pointer are stable and get_file() races
+	 * with a concurrent close are avoided.
+	 */
+	files = current->files;
+	if (!files)
+		return NULL;
+	spin_lock(&files->file_lock);
+	fdt = files_fdtable(files);
+	if (fdt && fd < fdt->max_fds) {
+		f = rcu_dereference_protected(fdt->fd[fd],
+			lockdep_is_held(&files->file_lock));
+		if (f)
+			get_file(f);
+	} else {
+		f = NULL;
+	}
+	spin_unlock(&files->file_lock);
+	return f;
+}
+
 static pid_t vns_resolve_dfd_pid(int dfd)
 {
 	struct dentry *dentry;
@@ -999,7 +1039,7 @@ static pid_t vns_resolve_dfd_pid(int dfd)
 		 * fget_raw(), not fdget(): callers pass O_PATH directory fds
 		 * and fdget() refuses FMODE_PATH files.
 		 */
-		file = fget_raw(dfd);
+		file = vns_proc_fget_raw_call(dfd);
 		if (!file)
 			return 0;
 		dentry = file->f_path.dentry;
