@@ -76,6 +76,7 @@ __seq_open_private
 __seq_puts
 __stack_chk_fail
 __task_pid_nr_ns
+__tracepoint_android_vh_cpufreq_acct_update_power
 __tracepoint_mmap_lock_acquire_returned
 __tracepoint_mmap_lock_released
 __tracepoint_mmap_lock_start_locking
@@ -450,12 +451,16 @@ strscpy
 strstr
 synchronize_net
 synchronize_rcu
+synchronize_srcu
 sysctl_vals
 sysctl_vals_new
 system_cpucaps
 system_unbound_wq
 system_wq
 task_active_pid_ns
+tracepoint_probe_register
+tracepoint_probe_unregister
+tracepoint_srcu
 try_module_get
 unregister_filesystem
 unregister_kprobe
