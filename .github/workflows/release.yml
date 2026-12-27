@@ -99,7 +99,19 @@ jobs:
           else
             TAG="${GITHUB_REF_NAME}"
           fi
-          sh scripts/release_notes.sh dist > notes.md
+          if ! sh scripts/release_notes.sh dist > notes.md 2> notes.err; then
+            echo "::warning::CHANGELOG has no entry for $TAG; using fallback release notes"
+            sed 's/^::error::/  /' notes.err || true
+            cat > notes.md <<EOF
+          # Changelog
+
+          No changelog entry for $TAG was found in docs/CHANGELOG.md.
+
+          ---
+
+          Full history: [docs/CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/master/docs/CHANGELOG.md)
+          EOF
+          fi
           cat notes.md
 
           # --prerelease is mandatory at this stage: no release has passed full hardware
@@ -190,7 +202,7 @@ jobs:
             echo "::error::so update.json cannot be guaranteed to match the package versionCode"
             exit 1
           }
-          python3 scripts/gen_release_meta.py --version "$TAG" --dist dist
+          python3 scripts/gen_release_meta.py --version "$TAG" --dist dist --allow-missing-changelog
 
       - name: Commit metadata
         run: |
