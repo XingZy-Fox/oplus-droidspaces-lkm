@@ -7,7 +7,7 @@
 > 按 KMI 从对应厂商源码树构建，开机按 `uname -r` + `ro.board.first_api_level`
 > 选版：一份模块覆盖 **7 个 KMI**，无需重编内核。
 
-> [![Build](https://github.com/misaka5202/droidspaces-lkm/actions/workflows/build.yml/badge.svg)](https://github.com/misaka5202/droidspaces-lkm/actions/workflows/build.yml)
+> [![Build](https://github.com/XingZy-Fox/oplus-droidspaces-lkm/actions/workflows/build.yml/badge.svg)](https://github.com/XingZy-Fox/oplus-droidspaces-lkm/actions/workflows/build.yml)
 
 ---
 
@@ -26,7 +26,7 @@
 | [midas 命名空间修复](src/midas_nsfix/README.zh-CN.md) | 一加 `oplus_bsp_midas` cpufreq 钩子崩溃的机制与干跑诊断 |
 | [cgroup 限制](src/cgroup_limits/README.md) | pids/cpu 仿真的保证与限制 |
 | [Changelog](docs/CHANGELOG.md) | 每个版本修了什么 |
-| [新建 issue](https://github.com/misaka5202/droidspaces-lkm/issues/new) | 附上 `droidspaces check` 输出与模块日志，便于区分"构建问题"和"环境不匹配" |
+| [新建 issue](https://github.com/XingZy-Fox/oplus-droidspaces-lkm/issues/new) | 附上 `droidspaces check` 输出与模块日志，便于区分"构建问题"和"环境不匹配" |
 | [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) | 本模块服务的容器应用 |
 | [5.x RootFS 构建仓库](https://github.com/misaka5202/Droidspaces-rootfs-Desktop-builder) | 自带合成器的桌面镜像（vkms 路线） |
 | [6.x Anland RootFS](https://github.com/misaka5202/droidspaces-anland6-rootfs) | anland 6.x 镜像（mali_nsfix 路线） |
@@ -207,7 +207,7 @@ MediaTek 设备在**没有旧配置**时，安装/更新会用音量键提示选
 `raw.githubusercontent.com`，把 `updateJson` 换成 jsDelivr 镜像：
 
 ```
-updateJson=https://cdn.jsdelivr.net/gh/misaka5202/droidspaces-lkm@master/update.json
+updateJson=https://cdn.jsdelivr.net/gh/XingZy-Fox/oplus-droidspaces-lkm@oplus-fix-midas/update.json
 ```
 
 ### 3.2 手动 insmod

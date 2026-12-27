@@ -789,4 +789,4 @@ Root:       KernelSU（LKM 模式）
 - [Desktop-builder](https://github.com/Goldzxcbug/Droidspaces-rootfs-Desktop-builder) — rootfs（5.x 桌面矩阵）
 - [Droidspaces-anland6-rootfs](https://github.com/misaka5202/Droidspaces-anland6-rootfs) — 6.x 专用镜像构建器（高通 / MTK 双版本，中文）
 - [MobileGL](https://github.com/MobileGL-Dev/MobileGL) — OpenGL 转译
-- [droidspaces-lkm](https://github.com/misaka5202/droidspaces-lkm) — LKM 模块（本项目）
+- [droidspaces-lkm](https://github.com/XingZy-Fox/oplus-droidspaces-lkm) — LKM 模块（本项目）

@@ -14,7 +14,7 @@ run-name: CI · ${{ github.ref_name }}
 
 on:
   push:
-    branches: [master, main]
+    branches: [oplus-fix-midas]
     paths-ignore:
       - '**/*.md'
       - 'docs/**'

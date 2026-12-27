@@ -10,7 +10,7 @@
 
 | 工作流 | 触发 | 是否发布 |
 |---|---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | push 到 master、PR、手动 | 否，只留 artifact。**默认只编一个 KMI**（`android14-6.1`）；要更多传 `full_matrix: true` 或 `kmis` |
+| [`ci.yml`](../.github/workflows/ci.yml) | push 到 oplus-fix-midas、PR、手动 | 否，只留 artifact。**默认只编一个 KMI**（`android14-6.1`）；要更多传 `full_matrix: true` 或 `kmis` |
 | [`release.yml`](../.github/workflows/release.yml) | 打 tag `vX.Y.Z`、手动指定 tag | 是，**只发预览版**；上传合并模块包与源码快照 |
 | [`qemu.yml`](../.github/workflows/qemu.yml) | 手动 | 否，按 `kmi` 矩阵构建并在 QEMU 里逐个启动，跑 `tests/vm` 功能测试，上传串口日志与各 KMI 的 VM 日志 |
 

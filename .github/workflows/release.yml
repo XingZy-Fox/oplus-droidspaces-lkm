@@ -163,10 +163,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout master
+      - name: Checkout oplus-fix-midas
         uses: actions/checkout@v6
         with:
-          ref: master
+          ref: oplus-fix-midas
 
       - name: Download source and metadata
         uses: actions/download-artifact@v8

@@ -35,8 +35,8 @@ import re
 import sys
 from pathlib import Path
 
-REPO = "misaka5202/droidspaces-lkm"
-BRANCH = "master"
+REPO = "XingZy-Fox/oplus-droidspaces-lkm"
+BRANCH = "oplus-fix-midas"
 PACKAGE_PREFIX = "droidspaces-lkm-arm64"
 
 

@@ -9,7 +9,7 @@
 > `uname -r` + `ro.board.first_api_level`: one set covers **seven KMIs**,
 > without a kernel rebuild.
 
-> [![Build](https://github.com/misaka5202/droidspaces-lkm/actions/workflows/build.yml/badge.svg)](https://github.com/misaka5202/droidspaces-lkm/actions/workflows/build.yml)
+> [![Build](https://github.com/XingZy-Fox/oplus-droidspaces-lkm/actions/workflows/build.yml/badge.svg)](https://github.com/XingZy-Fox/oplus-droidspaces-lkm/actions/workflows/build.yml)
 
 ---
 
@@ -28,7 +28,7 @@
 | [midas namespace fix](src/midas_nsfix/README.md) | OnePlus `oplus_bsp_midas` cpufreq-hook crash, mechanism and dry-run diagnostics |
 | [cgroup limits](src/cgroup_limits/README.md) | pids/cpu emulation: guarantees and limitations |
 | [Changelog](docs/CHANGELOG.md) | what each release fixed |
-| [Report an issue](https://github.com/misaka5202/droidspaces-lkm/issues/new) | attach `droidspaces check` output and module logs so a build problem can be told from an environment mismatch |
+| [Report an issue](https://github.com/XingZy-Fox/oplus-droidspaces-lkm/issues/new) | attach `droidspaces check` output and module logs so a build problem can be told from an environment mismatch |
 | [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) | the container app these modules serve |
 | [5.x RootFS builder](https://github.com/misaka5202/Droidspaces-rootfs-Desktop-builder) | self-composited desktop images (vkms route) |
 | [6.x Anland RootFS](https://github.com/misaka5202/droidspaces-anland6-rootfs) | anland 6.x images (mali_nsfix route) |
@@ -237,7 +237,7 @@ If `raw.githubusercontent.com` is unreachable on your network, point
 `updateJson` at the jsDelivr mirror instead:
 
 ```
-updateJson=https://cdn.jsdelivr.net/gh/misaka5202/droidspaces-lkm@master/update.json
+updateJson=https://cdn.jsdelivr.net/gh/XingZy-Fox/oplus-droidspaces-lkm@oplus-fix-midas/update.json
 ```
 
 ### 3.2 Manual insmod

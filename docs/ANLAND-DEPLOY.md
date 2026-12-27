@@ -833,4 +833,4 @@ This section comes from reading the anland / Droidspaces / Desktop-builder sourc
 - [Desktop-builder](https://github.com/Goldzxcbug/Droidspaces-rootfs-Desktop-builder) — rootfs (5.x desktop matrix)
 - [Droidspaces-anland6-rootfs](https://github.com/misaka5202/Droidspaces-anland6-rootfs) — 6.x image builder (Qualcomm + MediaTek, Chinese)
 - [MobileGL](https://github.com/MobileGL-Dev/MobileGL) — OpenGL translation
-- [droidspaces-lkm](https://github.com/misaka5202/droidspaces-lkm) — the LKM (this project)
+- [droidspaces-lkm](https://github.com/XingZy-Fox/oplus-droidspaces-lkm) — the LKM (this project)

@@ -28,7 +28,8 @@ trim() {
 DIST="${1:-dist}"
 ROOT="${2:-.}"
 
-REPO_SLUG="${REPO_SLUG:-misaka5202/droidspaces-lkm}"
+REPO_SLUG="${REPO_SLUG:-XingZy-Fox/oplus-droidspaces-lkm}"
+REPO_BRANCH="${REPO_BRANCH:-oplus-fix-midas}"
 PKG_PREFIX="${PKG_PREFIX:-droidspaces-lkm}"
 
 # ---------------------------------------------------------------------------
@@ -68,4 +69,4 @@ echo "$ENTRY" | sed -E "s|#([0-9]+)|[#\1](https://github.com/$REPO_SLUG/issues/\
 echo
 echo '---'
 echo
-echo "Full history: [docs/CHANGELOG.md](https://github.com/$REPO_SLUG/blob/master/docs/CHANGELOG.md)"
+echo "Full history: [docs/CHANGELOG.md](https://github.com/$REPO_SLUG/blob/$REPO_BRANCH/docs/CHANGELOG.md)"

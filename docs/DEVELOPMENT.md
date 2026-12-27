@@ -11,7 +11,7 @@ Three workflows, deliberately separate:
 
 | Workflow | Trigger | Publishes? |
 |---|---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | push to `master`, pull request, manual | No — artifacts only. Builds **one** KMI by default (`android14-6.1`); pass `full_matrix: true` or `kmis` for more |
+| [`ci.yml`](../.github/workflows/ci.yml) | push to `oplus-fix-midas`, pull request, manual | No — artifacts only. Builds **one** KMI by default (`android14-6.1`); pass `full_matrix: true` or `kmis` for more |
 | [`release.yml`](../.github/workflows/release.yml) | tag `vX.Y.Z`, manual with a tag | Yes — **pre-release only**; uploads the combined module zip and the source snapshot |
 | [`qemu.yml`](../.github/workflows/qemu.yml) | manual | No — builds the `kmi` matrix, boots each KMI under QEMU, runs the functional `tests/vm` suite, uploads console logs and per-KMI VM logs |
 
