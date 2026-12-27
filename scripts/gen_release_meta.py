@@ -87,8 +87,6 @@ def main() -> int:
                     help="构建产物目录，需含 version-code.txt")
     ap.add_argument("--repo-root", type=Path, default=Path("."))
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--allow-missing-changelog", action="store_true",
-                    help="CHANGELOG 缺少当前版本时仍生成占位 CHANGELOG-latest.md 并发布")
     args = ap.parse_args()
 
     root = args.repo_root.resolve()
@@ -123,22 +121,15 @@ def main() -> int:
     en = extract_entry(root / "docs" / "CHANGELOG.md", version)
 
     if not zh and not en:
-        if not args.allow_missing_changelog:
-            sys.exit(f"  CHANGELOG.zh-CN.md 和 CHANGELOG.md 里都找不到 {version} 的条目。"
-                     f"发版前先补 changelog。")
-        print(f"  WARN: CHANGELOG 缺少 {version} 的条目，使用占位内容继续发布")
-        latest = (f"# Changelog\n\n"
-                  f"No changelog entry for {version} was found in "
-                  f"docs/CHANGELOG.md or docs/CHANGELOG.zh-CN.md.\n\n"
-                  f"---\n\n"
-                  f"Full history: https://github.com/{REPO}/blob/{BRANCH}/docs/CHANGELOG.md\n")
-    else:
-        parts = []
-        if zh:
-            parts.append(zh)
-        if en:
-            parts.append("---\n\n" + en)
-        latest = "\n\n".join(parts) + "\n"
+        sys.exit(f"  CHANGELOG.zh-CN.md 和 CHANGELOG.md 里都找不到 {version} 的条目。"
+                 f"发版前先补 changelog。")
+
+    parts = []
+    if zh:
+        parts.append(zh)
+    if en:
+        parts.append("---\n\n" + en)
+    latest = "\n\n".join(parts) + "\n"
 
     # ---- update.json ----
     manifest = {
