@@ -15,6 +15,29 @@
 `10001`–`10003` 这种小数字；如果新版本还用 `100`，KernelSU 更新器会认为
 100 < 10003 而不推送更新。日期编码天然单调递增，不会再因为版本号重置而倒退。
 
+## v0.2.4 - 2026-12-27
+
+### 新增
+
+- **midas_nsfix**：新增独立模块，保护一加 `oplus_bsp_midas` 的
+  `android_vh_cpufreq_acct_update_power` cpufreq 统计钩子，避免容器任务在非初始
+  PID namespace 中被 timer tick 记账时因 `find_task_by_vpid()` 返回 NULL 而触发
+  panic。支持干跑与模块开关。
+
+### 修复
+
+- **midas_nsfix**：改用 tracepoint 包装器替代 `find_task_by_vpid()` kprobe。
+  timer tick 落在 lkm4ctr 的 kretprobe trampoline 内时，内核会走 kprobe 重入
+  路径并跳过嵌套 kprobe 的 pre_handler，导致厂商回调在非初始 PID namespace 中
+  解引用 NULL task；tracepoint 包装器对这类任务跳过厂商回调，宿主任务继续调用
+  原回调，模块卸载时恢复原回调。
+
+### 变更
+
+- **发布流程**：CHANGELOG 缺少当前发布 tag 对应的条目时不再中止发布，而是生成
+  占位 Release Notes 和占位 `CHANGELOG-latest.md`；`gen_release_meta.py` 新增
+  `--allow-missing-changelog` 参数，默认仍保持严格报错行为。
+
 ## v0.2.3 - 2026-12-26
 
 ### 修复

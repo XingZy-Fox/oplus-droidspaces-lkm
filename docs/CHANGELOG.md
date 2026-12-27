@@ -6,6 +6,32 @@ This is the English changelog. The Chinese changelog is
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md). Version numbering rationale is
 documented there as well.
 
+## 0.2.4 - 2026-12-27
+
+### Added
+
+- `midas_nsfix`: standalone module protecting the OnePlus `oplus_bsp_midas`
+  `android_vh_cpufreq_acct_update_power` cpufreq accounting hook from the
+  NULL-task panic when a container process is accounted from a non-initial
+  PID namespace. Supports dry-run and module switching.
+
+### Fixed
+
+- `midas_nsfix`: replaced the `find_task_by_vpid()` kprobe guard with a
+  wrapper on the `android_vh_cpufreq_acct_update_power` tracepoint. A kprobe
+  is skipped by the kernel's reentrant kprobe path when a timer tick lands
+  inside an lkm4ctr kretprobe trampoline, allowing the vendor callback to
+  dereference a NULL task in a non-initial PID namespace. The tracepoint
+  wrapper skips the vendor callback for such tasks and keeps it for host
+  tasks; the original callback is restored on module exit.
+
+### Changed
+
+- Release workflow: when the changelogs have no entry for the release tag,
+  generate fallback release notes and a placeholder `CHANGELOG-latest.md`
+  instead of aborting. `gen_release_meta.py` gains
+  `--allow-missing-changelog`; the strict default behavior is unchanged.
+
 ## 0.2.3 - 2026-12-26
 
 ### Fixed

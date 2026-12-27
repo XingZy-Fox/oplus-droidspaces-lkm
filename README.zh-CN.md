@@ -47,7 +47,7 @@
 | `droidspaces_core.ko` | 全部合在一个模块里：`lkm4ctr`（PID/UTS/IPC/SYSVIPC/POSIX_MQUEUE 命名空间）、`devtmpfs`（文件系统注册）、`ip6nat`（IPv6 NAT）、`macvlan`（容器独立局域网 IP）、`pids` + `cpu`（cgroup 限额仿真）、`uart_guard`（tty 属性保护） | `PID_NS` / `UTS_NS` / `IPC_NS` / `SYSVIPC` / `POSIX_MQUEUE` / `DEVTMPFS` / `IP6_NF_NAT` / `IP6_NF_TARGET_MASQUERADE` / `MACVLAN` / `CGROUP_PIDS` / `CFS_BANDWIDTH` / 无（tty 保护） | ✅ |
 | `vkms.ko` | 虚拟 DRM 设备，提供 render node | `DRM_VKMS`（含 `DRIVER_RENDER` 补丁） | ⭕ |
 | `mali_nsfix.ko` | 重定向 `mali_kbase` 的 pid 查找，使 GPU context 能在 PID 命名空间内创建 | 无（补驱动的一处假设，见[它的说明](src/mali_nsfix/README.zh-CN.md)） | 🔵 |
-| `midas_nsfix.ko` | 把一加 `oplus_bsp_midas` 在 cpufreq 统计钩子里做的 pid 查找改到当前记账任务的组长，避免容器进程记账时 NULL 解引用 | 无（补厂商模块的一处假设，见[它的说明](src/midas_nsfix/README.zh-CN.md)） | 🔵 |
+| `midas_nsfix.ko` | 包装 `android_vh_cpufreq_acct_update_power` 上的 `oplus_bsp_midas` 回调，对非初始 PID namespace 的任务跳过该回调，避免容器进程记账时 NULL 解引用 | 无（补厂商模块的一处假设，见[它的说明](src/midas_nsfix/README.zh-CN.md)） | 🔵 |
 
 自动加载标记：✅ 开机加载 · 🔵 它所补的厂商模块存在时开机加载（Mali 的
 `mali_kbase`、一加的 `oplus_bsp_midas`）· ⭕ 默认不加载，需在模块目录创建
@@ -115,8 +115,10 @@ Mali 容器还需要什么（Android 侧合成器配置、`dma-buf` 处理），
 `midas_record_task_times()` 注册在 cpufreq 记账 vendor hook 上；timer tick
 给新进程记账时会调用 `find_task_by_vpid(task_tgid_nr(p))`。`task_tgid_nr()` 是
 初始命名空间的值，而查找用的是 `current` 的活动命名空间，容器进程两者不一致，
-查找返回 NULL 后厂商代码直接解引用。`midas_nsfix` 把 `oplus_bsp_midas` 调用者的
-查找改到当前记账任务的组长。它只在存在 `oplus_bsp_midas` 时加载，可用 `ko_switch`
+查找返回 NULL 后厂商代码直接解引用。`midas_nsfix` 用 tracepoint 包装器接管
+`android_vh_cpufreq_acct_update_power` 上 `oplus_bsp_midas` 的回调：`current` 或
+被记账任务处于非初始 PID namespace 时跳过厂商回调，宿主任务继续调用原回调。
+它只在存在 `oplus_bsp_midas` 时加载，可用 `ko_switch`
 里的 `midas_nsfix=0` 关闭，同样支持干跑（`midas_nsfix_dryrun`，即
 `mnsf_activate=0`；状态 `mnsf_active`、`mnsf_probe_ok`、`mnsf_layout_valid`、
 `mnsf_driver`、`mnsf_hits`，以及 `action.sh doctor` 输出的机器可读
@@ -290,8 +292,8 @@ Droidspaces 的每一项检查现在都通过，包括三项看起来模块补�
   使用 `devtmpfs_probe=2`（不装钩子），`service.sh` 仍显式传这个值。
 - 模块参数全部是 `0444`，运行期不可写。
 - `mali_nsfix` 装钩子前会自校验 `struct module` 布局，校验不过直接拒绝加载。
-  `midas_nsfix` 用同一道布局绊线，并且只重定向返回地址位于 `oplus_bsp_midas*`
-  模块内的调用者。
+  `midas_nsfix` 用同一道布局绊线，并且只包装函数地址位于 `oplus_bsp_midas*`
+  模块内的 tracepoint 回调。
 
 完整清单（cgroup 引用、旧 pids 构建的 BUG 等）见
 [技术说明第 4 节](docs/TECHNICAL-NOTES.zh-CN.md#4-安全说明)。
@@ -340,7 +342,7 @@ git push origin vX.Y.Z
 | `src/hk/` | [Dere3046/HooKern](https://github.com/Dere3046/HooKern) —— 内核 hook 库，做了适配 | GPL-2.0 |
 | `uart_guard` | 原创 | GPL-2.0 |
 | `mali_nsfix` | 原创（kprobe ARM Mali DDK，见 `src/mali_nsfix/ORIGIN`） | GPL-2.0 |
-| `midas_nsfix` | 原创（kprobe 一加 `oplus_bsp_midas` 的这处 bug；源码级修复见 OnePlusOSS PR #11，见 `src/midas_nsfix/ORIGIN`） | GPL-2.0 |
+| `midas_nsfix` | 原创（包装一加 `oplus_bsp_midas` 的 cpufreq vendor hook；源码级修复见 OnePlusOSS PR #11，见 `src/midas_nsfix/ORIGIN`） | GPL-2.0 |
 
 > [!IMPORTANT]
 > **GPL-2.0 要求分发二进制时提供对应源码。** 每个 Release 附带的

@@ -38,59 +38,52 @@ unaffected because for them both values name the same task.
 
 ## Fix
 
-A kprobe on `find_task_by_vpid()`. When the return address lies inside a module
-whose name starts with `oplus_bsp_midas`, the call is redirected to a
-replacement that returns `current->group_leader`:
+A wrapper on the `android_vh_cpufreq_acct_update_power` vendor hook tracepoint.
+At load time the module locates the callback whose function address lies in
+the `oplus_bsp_midas*` module, unregisters it with the exported tracepoint API,
+and registers `mnsf_cpufreq_wrapper` in its place. The wrapper skips the vendor
+callback when `current` or the accounted task `p` is in a non-initial PID
+namespace; otherwise it invokes the original callback with its original data
+pointer.
 
-```c
-return current->group_leader;
-```
+A kprobe on `find_task_by_vpid()` was tried first, but the kernel's reentrant
+kprobe path skips its pre_handler when a timer tick interrupts a kretprobe
+trampoline: lkm4ctr installs kretprobes on every shadow-hook replacement, and
+their return handler sets the per-CPU `current_kprobe` marker. A tracepoint
+callback is invoked directly by the iterator and is not affected by that
+state.
 
-The cpufreq accounting hook runs for the task the local CPU's tick accounts -
-`current` - and the vendor passes `task_tgid_nr(p)`. That tgid denotes the group
-leader of `current`, which is exactly the task the module would have found on
-the host. Redirecting unconditionally for midas callers therefore needs no
-namespace test: it is a no-op for Android and the fix for containers. The
-returned pointer is referenced by the running task and cannot be NULL, so the
-vendor's dereference no longer depends on a pid lookup succeeding or on the
-RCU window it closes before reading `task->comm`.
-
-No symbol from the vendor module is referenced; only its module name. Function
-renames inside the vendor module (an OTA) do not break the redirect. No new
-kernel symbol is imported either: `current` and `group_leader` are part of the
-scheduler state the module already uses.
-
-Caller attribution uses `within_module()`, a `static inline` in `module.h` that
-resolves `struct module` layout at compile time. `mnsf_layout_ok()` checks the
-layout against two addresses in this module and a plausible text size before
-arming; if the check fails the module refuses to load instead of risking
-misattributed callers. See [Risks and limits](#risks-and-limits).
+Caller attribution uses `within_module()`, a `static inline` in `module.h`
+that resolves `struct module` layout at compile time. `mnsf_layout_ok()` checks
+the layout against two addresses in this module and a plausible text size
+before arming; if the check fails the module refuses to load instead of risking
+misattributed callbacks. See [Risks and limits](#risks-and-limits).
 
 ## Dry run (first-install preflight)
 
-`mnsf_activate=0` loads the module **without arming anything**:
+`mnsf_activate=0` loads the module **without replacing the callback**:
 
 ```sh
 insmod midas_nsfix.ko mnsf_activate=0
 ```
 
-It still validates `struct module`, proves the hook point exists by
-registering and immediately unregistering a kprobe on `find_task_by_vpid()`,
-resolves `oplus_bsp_midas` if it is present, and exports what it found. Nothing
-is redirected, so this is the safe way to answer "would this work here?" on an
-unverified device. The module stays resident and removable.
+It still validates `struct module`, resolves `oplus_bsp_midas` if it is
+present, checks that its callback is registered on the cpufreq vendor hook,
+and exports what it found. Nothing is changed, so this is the safe way to
+answer "would this work here?" on an unverified device. The module stays
+resident and removable.
 
 State is readable without unloading:
 
 ```sh
 P=/sys/module/midas_nsfix/parameters
-cat $P/mnsf_active       # 1 = kprobe armed, 0 = dry-run / not armed
-cat $P/mnsf_probe_ok     # 1 = find_task_by_vpid probe registration succeeded
+cat $P/mnsf_active       # 1 = wrapper installed, 0 = dry-run / not active
+cat $P/mnsf_probe_ok     # 1 = oplus_bsp_midas callback found on the tracepoint
 cat $P/mnsf_layout_valid # 1 = struct module layout self-check passed
 cat $P/mnsf_driver       # bound module name, "(none)" if not loaded yet
-cat $P/mnsf_hits         # redirected calls since load (approximate)
-cat $P/midas_prefix      # caller module-name prefix (default oplus_bsp_midas)
-cat $P/mnsf_resolve_left # lazy driver lookups left (0 = gave up)
+cat $P/mnsf_hits         # callbacks skipped for container tasks (approximate)
+cat $P/midas_prefix      # callback module-name prefix (default oplus_bsp_midas)
+cat $P/mnsf_resolve_left # unused compatibility parameter (always 0)
 ```
 
 The module package wires this up: `touch <module dir>/midas_nsfix_dryrun`
@@ -102,27 +95,22 @@ plus a machine-readable `mnsf_status ...` line. Default
 
 That path needs the vendor module source, symbol CRC matching against the
 running kernel, and either replacing the module in `vendor_dlkm` or
-`rmmod`-ing a vendor module the running system may be using. A kprobe needs
-none of that and survives an OTA. The source-level fix is the right long-term
-answer: [OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750
+`rmmod`-ing a vendor module the running system may be using. A tracepoint
+wrapper needs none of that and survives an OTA. The source-level fix is the
+right long-term answer: [OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750
 PR #11](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750/pull/11)
 guards the returned task and moves the `task->comm` copy under the same
 `rcu_read_lock()`. This module applies the null-deref protection to already
 built vendor modules.
 
-## Why not disable the vendor hook
+## Why skip only non-initial PID namespace tasks
 
-Skipping `midas_record_task_times()` entirely (or returning early when the
-current task is in a non-initial namespace) would also stop the panic, but:
-
-- the hook is called from the accounting hot path, so a probe on it would trap
-  on every tick/accounting event rather than only on pid lookups;
-- it would silently drop the vendor's stats for every container process.
-
-Redirecting `find_task_by_vpid()` keeps the accounting behaviour and only pays
-for the rarer pid lookups. Redirected calls are counted in `mnsf_hits`, so the
-added kprobe activity can be compared with `find_task_by_vpid` traffic on the
-device.
+The prebuilt vendor callback cannot be made safe from outside without
+changing its pid lookup, so the wrapper skips it for tasks in non-initial PID
+namespaces and keeps the original callback for host tasks. Host accounting is
+unchanged; container tasks lose the vendor cpufreq statistics until the
+source-level fix is present. Skipping the callback for every task would also
+stop the panic, but would discard host statistics and is not necessary.
 
 ## Risks and limits
 
@@ -133,14 +121,13 @@ module is built against the DDK headers while the device runs the vendor's
 build; vendor additions (for example `CONFIG_MODULE_SCMVERSION=y` on some
 devices) can shift those offsets.
 
-Wrong offsets mean wrong caller classification. A false negative just leaves
-the redirect off (the crash remains). A false positive is dangerous: an
-unrelated `find_task_by_vpid(nr)` gets `current->group_leader` instead of the
-task the caller asked for, so `kill`, `waitid`, `pidfd_open` and similar calls
-act on the wrong task. `mnsf_layout_ok()` guards this before the probe is
-armed. It cannot prove the layout is byte-exact - a partially shifted struct
-could still pass - so it is a tripwire, not a proof. It is recorded in
-`mnsf_layout_valid`.
+Wrong offsets mean wrong callback classification. A false negative leaves the
+vendor callback in place (the crash remains). A false positive could
+unregister another tracepoint callback whose address is misclassified as
+belonging to the midas module. `mnsf_layout_ok()` guards this before the
+callback is replaced. It cannot prove the layout is byte-exact - a partially
+shifted struct could still pass - so it is a tripwire, not a proof. It is
+recorded in `mnsf_layout_valid`.
 
 The size read follows whichever layout the build headers use: `core_layout`
 before 6.4, `mem[MOD_TEXT]` from 6.4 on. The guard therefore compiles on every
@@ -155,33 +142,29 @@ exactly as before. Built-in midas cannot be handled from a module without
 knowing its text range by other means. Check `/proc/modules` for
 `oplus_bsp_midas`; the shipped OnePlus builds load it as a module.
 
-### CONFIG_KPROBES not set
+### Tracepoint APIs not exported
 
-`register_kprobe` would not exist and the module fails to load with
-`Unknown symbol register_kprobe`. That one is at least visible.
+The module needs `__tracepoint_android_vh_cpufreq_acct_update_power`,
+`tracepoint_probe_register` and `tracepoint_probe_unregister`. If a vendor
+kernel lacks any of them, the module fails to load with an unknown-symbol
+error; there is no kprobe fallback because a kprobe would be skipped in the
+reentrancy window anyway.
 
-### Vendor call sites that look up another task
+### Vendor call sites
 
-The redirect assumes midas queries the tgid of the task the hook accounted,
-which is what both inspected implementations (`v1_gki` and `v2`) do. The GKI
-configuration keeps tick-based accounting (`CONFIG_VIRT_CPU_ACCOUNTING_GEN` is
-not set), so the accounting task is `current`; on a vendor kernel that enabled
-full vtime accounting, a context-switch flush of the previous task could call
-the hook with `p != current`, in which case the redirect would record current's
-name instead of that task's (still no crash). A future vendor release that
-calls `find_task_by_vpid()` for some other pid would receive `current`'s group
-leader rather than that task. Keep the module's `midas_prefix` narrow and
-re-read the README after an OTA that changes `oplus_bsp_midas`.
+The wrapper skips the vendor callback whenever `current` or `p` is outside the
+initial PID namespace, so it does not depend on which task the vendor looks
+up. On the host both are in the initial namespace and the original callback
+runs unchanged. Keep the module's `midas_prefix` narrow and re-read the README
+after an OTA that changes `oplus_bsp_midas`.
 
 ### The vendor's unlocked `task->comm` read remains
 
 The source-level fix also moves the `strncpy()` under `rcu_read_lock()`; the
 vendor code releases RCU before using the returned task. This module cannot fix
-that ordering from outside. With this redirect the pointer is the live group
-leader (referenced by the accounting task), not an RCU lookup result, so the
-redirected path does not rely on the lookup surviving `rcu_read_unlock()`; the
-vendor's lock ordering is still wrong in principle and the source-level fix is
-the clean long-term answer.
+that ordering from outside. Container tasks skip the callback entirely, but
+the host path still has the vendor's lock ordering issue; the source-level fix
+remains the clean long-term answer.
 
 ### Counter is approximate
 
@@ -228,8 +211,8 @@ dmesg | grep -E 'midas|BUG|Oops|Unable to handle' | tail
 ```
 
 If the crash reproduces with the module unloaded and not with it loaded, the
-redirect is doing its job. `mnsf_hits` should grow as the container creates new
-processes.
+wrapper is doing its job. `mnsf_hits` should grow while a container process is
+being ticked.
 
 ## Prior art
 

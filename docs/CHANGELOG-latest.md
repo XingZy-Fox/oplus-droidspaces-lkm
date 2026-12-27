@@ -1,38 +1,50 @@
-## v0.2.3 - 2026-12-26
+## v0.2.4 - 2026-12-27
+
+### 新增
+
+- **midas_nsfix**：新增独立模块，保护一加 `oplus_bsp_midas` 的
+  `android_vh_cpufreq_acct_update_power` cpufreq 统计钩子，避免容器任务在非初始
+  PID namespace 中被 timer tick 记账时因 `find_task_by_vpid()` 返回 NULL 而触发
+  panic。支持干跑与模块开关。
 
 ### 修复
 
-- **setgroups 仿真**：安装组前检查 `USERNS_SETGROUPS_ALLOWED`；`groups_alloc()`
-  返回 `ERR_PTR(-EINVAL)` 而非 NULL，改用 `IS_ERR_OR_NULL` 判定；通过
-  `__nocfi` 包装调用 `put_group_info()` 而非 `groups_free()` 以平衡引用。
-  修复无 `CONFIG_USER_NS` 内核上 `proc_pid_status` 的内核 panic。
-- **fget_raw**：procfs id-map 路径和 idmap-mount 路径在内核不导出 `fget_raw`
-  时 fallback 到 `file_lock` 保护下的 fdtable 直接查找，模块可正常加载，
-  `bwrap` 和 idmapped mount 在厂商内核上可用（issue #15, #17）。
+- **midas_nsfix**：改用 tracepoint 包装器替代 `find_task_by_vpid()` kprobe。
+  timer tick 落在 lkm4ctr 的 kretprobe trampoline 内时，内核会走 kprobe 重入
+  路径并跳过嵌套 kprobe 的 pre_handler，导致厂商回调在非初始 PID namespace 中
+  解引用 NULL task；tracepoint 包装器对这类任务跳过厂商回调，宿主任务继续调用
+  原回调，模块卸载时恢复原回调。
 
 ### 变更
 
-- VM 测试 `procns` 增加 dirfd 相对的 id-map 打开用例
-  （`openat(dirfd, "uid_map" / "gid_map")`）。
+- **发布流程**：CHANGELOG 缺少当前发布 tag 对应的条目时不再中止发布，而是生成
+  占位 Release Notes 和占位 `CHANGELOG-latest.md`；`gen_release_meta.py` 新增
+  `--allow-missing-changelog` 参数，默认仍保持严格报错行为。
 
 ---
 
-## 0.2.3 - 2026-12-26
+## 0.2.4 - 2026-12-27
+
+### Added
+
+- `midas_nsfix`: standalone module protecting the OnePlus `oplus_bsp_midas`
+  `android_vh_cpufreq_acct_update_power` cpufreq accounting hook from the
+  NULL-task panic when a container process is accounted from a non-initial
+  PID namespace. Supports dry-run and module switching.
 
 ### Fixed
 
-- setgroups emulation: check `USERNS_SETGROUPS_ALLOWED` before installing
-  groups; use `IS_ERR_OR_NULL` for `groups_alloc()` (which returns
-  `ERR_PTR(-EINVAL)` for size 0, not NULL); call `put_group_info()` via a
-  `__nocfi` wrapper instead of `groups_free()` to balance the reference
-  taken by `set_current_groups()`. Fixes the kernel panic in
-  `proc_pid_status` on kernels without `CONFIG_USER_NS`.
-- fget_raw: both the procfs id-map path and the idmap-mount path now fall
-  back to a direct fdtable lookup (under `file_lock`) when the kernel does
-  not export `fget_raw`, so the module loads and `bwrap`/idmapped mounts
-  work on vendor kernels (issue #15, #17).
+- `midas_nsfix`: replaced the `find_task_by_vpid()` kprobe guard with a
+  wrapper on the `android_vh_cpufreq_acct_update_power` tracepoint. A kprobe
+  is skipped by the kernel's reentrant kprobe path when a timer tick lands
+  inside an lkm4ctr kretprobe trampoline, allowing the vendor callback to
+  dereference a NULL task in a non-initial PID namespace. The tracepoint
+  wrapper skips the vendor callback for such tasks and keeps it for host
+  tasks; the original callback is restored on module exit.
 
 ### Changed
 
-- VM test `procns` covers dirfd-relative id-map opens
-  (`openat(dirfd, "uid_map" | "gid_map")`).
+- Release workflow: when the changelogs have no entry for the release tag,
+  generate fallback release notes and a placeholder `CHANGELOG-latest.md`
+  instead of aborting. `gen_release_meta.py` gains
+  `--allow-missing-changelog`; the strict default behavior is unchanged.

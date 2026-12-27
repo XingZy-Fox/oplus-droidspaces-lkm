@@ -50,7 +50,7 @@
 | `droidspaces_core.ko` | Everything in one module: `lkm4ctr` (PID/UTS/IPC/SYSVIPC/POSIX_MQUEUE namespaces), `devtmpfs` (filesystem registration), `ip6nat` (IPv6 NAT), `macvlan` (per-container LAN IP), `pids` + `cpu` (cgroup limit emulation), `uart_guard` (tty attribute protection) | `PID_NS` / `UTS_NS` / `IPC_NS` / `SYSVIPC` / `POSIX_MQUEUE` / `DEVTMPFS` / `IP6_NF_NAT` / `IP6_NF_TARGET_MASQUERADE` / `MACVLAN` / `CGROUP_PIDS` / `CFS_BANDWIDTH` / none (tty guard) | ✅ |
 | `vkms.ko` | Virtual DRM device, provides a render node | `DRM_VKMS` (with `DRIVER_RENDER` patch) | ⭕ |
 | `mali_nsfix.ko` | Redirects `mali_kbase`'s pid lookup so GPU contexts can be created in a PID namespace | none (fixes a driver assumption; see [its README](src/mali_nsfix/README.md)) | 🔵 |
-| `midas_nsfix.ko` | Redirects OnePlus `oplus_bsp_midas`'s cpufreq-hook pid lookup to the accounting task's group leader, so accounting a container process does not NULL-deref | none (fixes a vendor-module assumption; see [its README](src/midas_nsfix/README.md)) | 🔵 |
+| `midas_nsfix.ko` | Wraps the `oplus_bsp_midas` callback on `android_vh_cpufreq_acct_update_power` and skips it for tasks in non-initial PID namespaces, so accounting a container process does not NULL-deref | none (fixes a vendor-module assumption; see [its README](src/midas_nsfix/README.md)) | 🔵 |
 
 Autoload marks: ✅ loads at boot · 🔵 loads at boot when the vendor module it
 patches is present (Mali `mali_kbase`, OnePlus `oplus_bsp_midas`) ·
@@ -133,7 +133,10 @@ when the timer tick accounts a new process it calls
 `find_task_by_vpid(task_tgid_nr(p))`. `task_tgid_nr()` is an initial-namespace
 value while the lookup runs in `current`'s active namespace, so for a container
 process it returns NULL and the vendor code dereferences it. `midas_nsfix`
-redirects `oplus_bsp_midas` callers to the accounting task's group leader. It loads only
+replaces `oplus_bsp_midas`'s callback on `android_vh_cpufreq_acct_update_power`
+with a wrapper that skips it when `current` or the accounted task is in a
+non-initial PID namespace, while host tasks continue through the original
+callback. It loads only
 when `oplus_bsp_midas` is present, is switched off with `midas_nsfix=0` in
 `ko_switch`, and supports the same dry run (`midas_nsfix_dryrun`,
 `mnsf_activate=0`; state `mnsf_active`, `mnsf_probe_ok`, `mnsf_layout_valid`,
@@ -333,7 +336,7 @@ stating:
 - Module parameters are all `0444`; nothing is runtime-writable.
 - `mali_nsfix` validates `struct module` before arming anything and refuses to
   load if the check fails. `midas_nsfix` uses the same layout tripwire and, in
-  addition, redirects only callers whose return address is inside a
+  addition, wraps only tracepoint callbacks whose function address is inside a
   `oplus_bsp_midas*` module.
 
 The full list (cgroup references, the BUG in older pids builds, ...) is in
@@ -387,7 +390,7 @@ adapted:
 | `src/hk/` | [Dere3046/HooKern](https://github.com/Dere3046/HooKern) — kernel hook library, adapted | GPL-2.0 |
 | `uart_guard` | original | GPL-2.0 |
 | `mali_nsfix` | original (kprobes the ARM Mali DDK; see `src/mali_nsfix/ORIGIN`) | GPL-2.0 |
-| `midas_nsfix` | original (kprobes the OnePlus `oplus_bsp_midas` bug; source-level fix in OnePlusOSS PR #11; see `src/midas_nsfix/ORIGIN`) | GPL-2.0 |
+| `midas_nsfix` | original (wraps the OnePlus `oplus_bsp_midas` cpufreq vendor hook; source-level fix in OnePlusOSS PR #11; see `src/midas_nsfix/ORIGIN`) | GPL-2.0 |
 
 > [!IMPORTANT]
 > **GPL-2.0 requires source for binaries.** Every release carries
