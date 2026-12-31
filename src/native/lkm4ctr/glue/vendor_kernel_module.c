@@ -442,6 +442,7 @@ int vendor_kernel_init(void)
 		else {
 			total_hooked += hooked;
 			(void)vns_userns_setgroups_prepare();
+			(void)vns_userns_chroot_prepare();
 		}
 	}
 
