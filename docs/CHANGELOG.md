@@ -6,6 +6,31 @@ This is the English changelog. The Chinese changelog is
 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md). Version numbering rationale is
 documented there as well.
 
+## 0.2.4 - 2026-12-31
+
+### Fixed
+
+- chroot(2) inside an emulated user namespace: shadow-hook the chroot
+  syscall and re-run the lookup/permission steps against the task's own
+  user namespace when the kernel was built without `CONFIG_USER_NS`
+  (Firefox content sandbox dies with `sandbox chroot: EPERM`, #18).
+  Kernel helpers (`user_path_at_empty`/`user_path_at`, `path_put`,
+  `inode_permission`, `set_fs_root`, `security_path_chroot`) are resolved
+  at runtime, with `user_path_at()` picked on 6.12 where
+  `user_path_at_empty` was dropped.
+- Procfs id-map existence checks: `access(2)`/`faccessat(2)`/
+  `faccessat2(2)` now report the fabricated `setgroups`/`uid_map`/
+  `gid_map`/`projid_map` files as present (`EACCES` for `X_OK`) instead of
+  `ENOENT`, matching what the open fallback serves. Fixes Chromium's
+  credentials sandbox skipping `setgroups=deny` and failing its gid_map
+  write with EPERM (#19).
+
+### Changed
+
+- VM tests: new `userns-chroot` (chroot inside a fresh user namespace) and
+  `userns-idmap-access` (access/faccessat/faccessat2 on the id-map files).
+- CI: `make_matrix.py` expands `all` to the full KMI list.
+
 ## 0.2.3 - 2026-12-26
 
 ### Fixed
