@@ -50,6 +50,9 @@ if /load-module /droidspaces_core.ko "$params"; then
         /namespaces-6.18 || result=1
     fi
     /procns || result=1
+    # chroot(2) inside a new user namespace (issue #18): the Firefox
+    # content sandbox path, which must succeed for the namespace owner.
+    /userns-chroot-test || result=1
     if [ -e /sys/kernel/btf/vmlinux ]; then
         /pid-lifetimes || result=1
     else
