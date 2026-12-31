@@ -580,8 +580,24 @@ static long vendor_kernel_hook_prctl(const struct pt_regs *regs)
  * set_fs_root and security_path_chroot are not exported; resolve them at
  * runtime and call through the pointers from this __nocfi function.
  */
+typedef int (*vns_user_path_fn)(int dfd, const char __user *name,
+				unsigned flags, struct path *path, int *empty);
+typedef int (*vns_path_put_fn)(const struct path *path);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+typedef int (*vns_inode_permission_fn)(struct mnt_idmap *idmap,
+				       struct inode *inode, int mask);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+typedef int (*vns_inode_permission_fn)(struct user_namespace *mnt_userns,
+				       struct inode *inode, int mask);
+#else
+typedef int (*vns_inode_permission_fn)(struct inode *inode, int mask);
+#endif
+
 static long (*real_sys_chroot)(const struct pt_regs *regs);
-static void (*vns_set_fs_root)(struct fs_struct *fs, const struct path *path);
+static vns_user_path_fn vns_chroot_user_path;
+static vns_path_put_fn vns_chroot_path_put;
+static vns_inode_permission_fn vns_chroot_inode_permission;
+static void (*vns_chroot_set_fs_root)(struct fs_struct *fs, const struct path *path);
 static int (*vns_security_path_chroot)(const struct path *path);
 
 static const char * const vendor_kernel_chroot_names[] =
@@ -596,20 +612,27 @@ static long __nocfi vendor_kernel_hook_chroot(const struct pt_regs *regs)
 	int error;
 
 	if (ns == vns_real_init_user_ns || !vns_user_ns_is_vendored(ns) ||
-	    !vns_set_fs_root)
+	    !vns_chroot_user_path || !vns_chroot_path_put ||
+	    !vns_chroot_inode_permission || !vns_chroot_set_fs_root)
 		return real_sys_chroot(regs);
 
 	filename = (const char __user *)vns_userns_arg0(regs);
 retry:
-	error = user_path_at(AT_FDCWD, filename, lookup_flags, &path);
+	error = vns_chroot_user_path(AT_FDCWD, filename, lookup_flags, &path, NULL);
 	if (error)
 		return error;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
-	error = inode_permission(mnt_idmap(path.mnt), d_inode(path.dentry),
-				 MAY_EXEC | MAY_CHDIR);
+	error = vns_chroot_inode_permission(mnt_idmap(path.mnt),
+					    d_inode(path.dentry),
+					    MAY_EXEC | MAY_CHDIR);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+	error = vns_chroot_inode_permission(mnt_user_ns(path.mnt),
+					    d_inode(path.dentry),
+					    MAY_EXEC | MAY_CHDIR);
 #else
-	error = inode_permission(d_inode(path.dentry), MAY_EXEC | MAY_CHDIR);
+	error = vns_chroot_inode_permission(d_inode(path.dentry),
+					    MAY_EXEC | MAY_CHDIR);
 #endif
 	if (error)
 		goto out;
@@ -624,10 +647,10 @@ retry:
 			goto out;
 	}
 
-	vns_set_fs_root(current->fs, &path);
+	vns_chroot_set_fs_root(current->fs, &path);
 	error = 0;
 out:
-	path_put(&path);
+	vns_chroot_path_put(&path);
 	if (retry_estale(error, lookup_flags)) {
 		lookup_flags |= LOOKUP_REVAL;
 		goto retry;
@@ -637,13 +660,20 @@ out:
 
 int vns_userns_chroot_prepare(void)
 {
-	vns_set_fs_root = (void (*)(struct fs_struct *, const struct path *))
+	vns_chroot_user_path = (vns_user_path_fn)
+		shadow_hook_resolve("user_path_at_empty");
+	vns_chroot_path_put = (vns_path_put_fn)
+		shadow_hook_resolve("path_put");
+	vns_chroot_inode_permission = (vns_inode_permission_fn)
+		shadow_hook_resolve("inode_permission");
+	vns_chroot_set_fs_root = (void (*)(struct fs_struct *, const struct path *))
 		shadow_hook_resolve("set_fs_root");
 	vns_security_path_chroot = (int (*)(const struct path *))
 		shadow_hook_resolve("security_path_chroot");
-	if (!vns_set_fs_root) {
+	if (!vns_chroot_user_path || !vns_chroot_path_put ||
+	    !vns_chroot_inode_permission || !vns_chroot_set_fs_root) {
 		LKM4CTR_WARN("vendor_kernel",
-			     "chroot emulation unavailable: set_fs_root not resolved");
+			     "chroot emulation unavailable: unresolved kernel helper");
 		return -ENOENT;
 	}
 	return 0;
