@@ -917,9 +917,11 @@ int vns_procfs_compat_detach_init_pidns_ops(void)
 #if defined(CONFIG_ARM64)
 static unsigned long vns_procfs_arg0(const struct pt_regs *regs) { return regs->regs[0]; }
 static unsigned long vns_procfs_arg1(const struct pt_regs *regs) { return regs->regs[1]; }
+static unsigned long vns_procfs_arg2(const struct pt_regs *regs) { return regs->regs[2]; }
 #elif defined(CONFIG_X86_64)
 static unsigned long vns_procfs_arg0(const struct pt_regs *regs) { return regs->di; }
 static unsigned long vns_procfs_arg1(const struct pt_regs *regs) { return regs->si; }
+static unsigned long vns_procfs_arg2(const struct pt_regs *regs) { return regs->dx; }
 #else
 #error "vendor_kernel: unsupported architecture"
 #endif
@@ -1183,6 +1185,73 @@ static long vendor_kernel_hook_open(const struct pt_regs *regs)
 	return vns_open_fallback(AT_FDCWD, upath, ret);
 }
 
+static long (*real_sys_faccessat2)(const struct pt_regs *regs);
+static long (*real_sys_faccessat)(const struct pt_regs *regs);
+static long (*real_sys_access)(const struct pt_regs *regs);
+
+/*
+ * Existence checks on the fabricated id-map files.
+ *
+ * fs/proc/base.c only compiles uid_map/gid_map/projid_map/setgroups into the
+ * per-pid inode table under CONFIG_USER_NS, so on a kernel without it the
+ * names have no dentry: access(2)/faccessat(2) returns -ENOENT even though
+ * vns_open_fallback() can open the same paths. Chromium's credentials
+ * sandbox probes /proc/self/setgroups with faccessat(F_OK) before writing
+ * "deny"; seeing ENOENT it skips the write, and its later unprivileged
+ * gid_map write is rejected with -EPERM. Report the paths the open fallback
+ * would serve as present, with the expected non-executable file semantics.
+ */
+static long vns_access_fallback(int dfd, const char __user *upath, int mode,
+				long ret)
+{
+	enum vns_idmap_kind kind;
+	pid_t pid;
+
+	if (ret != -ENOENT)
+		return ret;
+
+	if (!vns_path_wants_idmap(dfd, upath, &kind, &pid))
+		return ret;
+
+	/* X_OK: the id-map files are plain procfs text files. */
+	if (mode & 0x1)
+		return -EACCES;
+
+	return 0;
+}
+
+static long vendor_kernel_hook_faccessat2(const struct pt_regs *regs)
+{
+	int dfd = (int)vns_procfs_arg0(regs);
+	const char __user *upath =
+		(const char __user *)(uintptr_t)vns_procfs_arg1(regs);
+	int mode = (int)vns_procfs_arg2(regs);
+	long ret = real_sys_faccessat2(regs);
+
+	return vns_access_fallback(dfd, upath, mode, ret);
+}
+
+static long vendor_kernel_hook_faccessat(const struct pt_regs *regs)
+{
+	int dfd = (int)vns_procfs_arg0(regs);
+	const char __user *upath =
+		(const char __user *)(uintptr_t)vns_procfs_arg1(regs);
+	int mode = (int)vns_procfs_arg2(regs);
+	long ret = real_sys_faccessat(regs);
+
+	return vns_access_fallback(dfd, upath, mode, ret);
+}
+
+static long vendor_kernel_hook_access(const struct pt_regs *regs)
+{
+	const char __user *upath =
+		(const char __user *)(uintptr_t)vns_procfs_arg0(regs);
+	int mode = (int)vns_procfs_arg1(regs);
+	long ret = real_sys_access(regs);
+
+	return vns_access_fallback(AT_FDCWD, upath, mode, ret);
+}
+
 static const char * const vendor_kernel_openat2_names[] = {
 	"__arm64_sys_openat2", "__x64_sys_openat2", "sys_openat2", NULL,
 };
@@ -1203,11 +1272,33 @@ static struct shadow_hook vendor_kernel_open_hook =
 	SHADOW_HOOK(vendor_kernel_open_names, vendor_kernel_hook_open,
 		    &real_sys_open);
 
+static const char * const vendor_kernel_faccessat2_names[] = {
+	"__arm64_sys_faccessat2", "__x64_sys_faccessat2", "sys_faccessat2", NULL,
+};
+static const char * const vendor_kernel_faccessat_names[] = {
+	"__arm64_sys_faccessat", "__x64_sys_faccessat", "sys_faccessat", NULL,
+};
+static const char * const vendor_kernel_access_names[] = {
+	"__x64_sys_access", "sys_access", NULL,
+};
+static struct shadow_hook vendor_kernel_faccessat2_hook =
+	SHADOW_HOOK(vendor_kernel_faccessat2_names,
+		    vendor_kernel_hook_faccessat2, &real_sys_faccessat2);
+static struct shadow_hook vendor_kernel_faccessat_hook =
+	SHADOW_HOOK(vendor_kernel_faccessat_names, vendor_kernel_hook_faccessat,
+		    &real_sys_faccessat);
+static struct shadow_hook vendor_kernel_access_hook =
+	SHADOW_HOOK(vendor_kernel_access_names, vendor_kernel_hook_access,
+		    &real_sys_access);
+
 struct shadow_hook *vendor_kernel_procfs_hooks[] = {
 	&vendor_kernel_proc_ns_dir_lookup_hook,
 	&vendor_kernel_proc_ns_dir_readdir_hook,
 	&vendor_kernel_openat2_hook,
 	&vendor_kernel_openat_hook,
 	&vendor_kernel_open_hook,
+	&vendor_kernel_faccessat2_hook,
+	&vendor_kernel_faccessat_hook,
+	&vendor_kernel_access_hook,
 	NULL,
 };
