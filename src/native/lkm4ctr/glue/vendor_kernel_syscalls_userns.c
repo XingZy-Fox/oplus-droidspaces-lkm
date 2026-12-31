@@ -582,6 +582,8 @@ static long vendor_kernel_hook_prctl(const struct pt_regs *regs)
  */
 typedef int (*vns_user_path_fn)(int dfd, const char __user *name,
 				unsigned flags, struct path *path, int *empty);
+typedef int (*vns_user_path_at_fn)(int dfd, const char __user *name,
+				   unsigned flags, struct path *path);
 typedef int (*vns_path_put_fn)(const struct path *path);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
 typedef int (*vns_inode_permission_fn)(struct mnt_idmap *idmap,
@@ -595,6 +597,7 @@ typedef int (*vns_inode_permission_fn)(struct inode *inode, int mask);
 
 static long (*real_sys_chroot)(const struct pt_regs *regs);
 static vns_user_path_fn vns_chroot_user_path;
+static vns_user_path_at_fn vns_chroot_user_path_at;
 static vns_path_put_fn vns_chroot_path_put;
 static vns_inode_permission_fn vns_chroot_inode_permission;
 static void (*vns_chroot_set_fs_root)(struct fs_struct *fs, const struct path *path);
@@ -612,13 +615,19 @@ static long __nocfi vendor_kernel_hook_chroot(const struct pt_regs *regs)
 	int error;
 
 	if (ns == vns_real_init_user_ns || !vns_user_ns_is_vendored(ns) ||
-	    !vns_chroot_user_path || !vns_chroot_path_put ||
+	    (!vns_chroot_user_path && !vns_chroot_user_path_at) ||
+	    !vns_chroot_path_put ||
 	    !vns_chroot_inode_permission || !vns_chroot_set_fs_root)
 		return real_sys_chroot(regs);
 
 	filename = (const char __user *)vns_userns_arg0(regs);
 retry:
-	error = vns_chroot_user_path(AT_FDCWD, filename, lookup_flags, &path, NULL);
+	if (vns_chroot_user_path)
+		error = vns_chroot_user_path(AT_FDCWD, filename, lookup_flags,
+					     &path, NULL);
+	else
+		error = vns_chroot_user_path_at(AT_FDCWD, filename,
+						lookup_flags, &path);
 	if (error)
 		return error;
 
@@ -662,6 +671,10 @@ int vns_userns_chroot_prepare(void)
 {
 	vns_chroot_user_path = (vns_user_path_fn)
 		shadow_hook_resolve("user_path_at_empty");
+	/* 6.12 dropped user_path_at_empty(); user_path_at() is the same
+	 * lookup without the empty-name out parameter. */
+	vns_chroot_user_path_at = (vns_user_path_at_fn)
+		shadow_hook_resolve("user_path_at");
 	vns_chroot_path_put = (vns_path_put_fn)
 		shadow_hook_resolve("path_put");
 	vns_chroot_inode_permission = (vns_inode_permission_fn)
@@ -670,7 +683,8 @@ int vns_userns_chroot_prepare(void)
 		shadow_hook_resolve("set_fs_root");
 	vns_security_path_chroot = (int (*)(const struct path *))
 		shadow_hook_resolve("security_path_chroot");
-	if (!vns_chroot_user_path || !vns_chroot_path_put ||
+	if ((!vns_chroot_user_path && !vns_chroot_user_path_at) ||
+	    !vns_chroot_path_put ||
 	    !vns_chroot_inode_permission || !vns_chroot_set_fs_root) {
 		LKM4CTR_WARN("vendor_kernel",
 			     "chroot emulation unavailable: unresolved kernel helper");
