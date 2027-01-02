@@ -49,6 +49,15 @@
 #include <linux/securebits.h>
 #include <linux/sched.h>
 #include <linux/prctl.h>
+#include <linux/version.h>
+#include <linux/fs.h>
+#include <linux/namei.h>
+#include <linux/fs_struct.h>
+#include <linux/mount.h>
+#include <linux/security.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+#include <linux/mnt_idmapping.h>
+#endif
 #include <asm/ptrace.h>
 
 #include "../vendor/vendor_kernel.h"
@@ -560,6 +569,130 @@ static long vendor_kernel_hook_prctl(const struct pt_regs *regs)
 		return ret;
 	return real_sys_prctl(regs);
 }
+
+/*
+ * chroot(2) on CONFIG_USER_NS=n kernels checks CAP_SYS_CHROOT against
+ * current_user_ns(), which is a static inline returning init_user_ns.  A task
+ * that unshared into a vendored user namespace therefore gets EPERM even with
+ * full effective capabilities.  Re-run the same step sequence against the
+ * task's own namespace.
+ *
+ * set_fs_root and security_path_chroot are not exported; resolve them at
+ * runtime and call through the pointers from this __nocfi function.
+ */
+typedef int (*vns_user_path_fn)(int dfd, const char __user *name,
+				unsigned flags, struct path *path, int *empty);
+typedef int (*vns_user_path_at_fn)(int dfd, const char __user *name,
+				   unsigned flags, struct path *path);
+typedef int (*vns_path_put_fn)(const struct path *path);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+typedef int (*vns_inode_permission_fn)(struct mnt_idmap *idmap,
+				       struct inode *inode, int mask);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+typedef int (*vns_inode_permission_fn)(struct user_namespace *mnt_userns,
+				       struct inode *inode, int mask);
+#else
+typedef int (*vns_inode_permission_fn)(struct inode *inode, int mask);
+#endif
+
+static long (*real_sys_chroot)(const struct pt_regs *regs);
+static vns_user_path_fn vns_chroot_user_path;
+static vns_user_path_at_fn vns_chroot_user_path_at;
+static vns_path_put_fn vns_chroot_path_put;
+static vns_inode_permission_fn vns_chroot_inode_permission;
+static void (*vns_chroot_set_fs_root)(struct fs_struct *fs, const struct path *path);
+static int (*vns_security_path_chroot)(const struct path *path);
+
+static const char * const vendor_kernel_chroot_names[] =
+	VNS_USERNS_SYSCALL_NAMES("chroot");
+
+static long __nocfi vendor_kernel_hook_chroot(const struct pt_regs *regs)
+{
+	struct user_namespace *ns = vns_current_user_ns();
+	const char __user *filename;
+	struct path path;
+	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_DIRECTORY;
+	int error;
+
+	if (ns == vns_real_init_user_ns || !vns_user_ns_is_vendored(ns) ||
+	    (!vns_chroot_user_path && !vns_chroot_user_path_at) ||
+	    !vns_chroot_path_put ||
+	    !vns_chroot_inode_permission || !vns_chroot_set_fs_root)
+		return real_sys_chroot(regs);
+
+	filename = (const char __user *)vns_userns_arg0(regs);
+retry:
+	if (vns_chroot_user_path)
+		error = vns_chroot_user_path(AT_FDCWD, filename, lookup_flags,
+					     &path, NULL);
+	else
+		error = vns_chroot_user_path_at(AT_FDCWD, filename,
+						lookup_flags, &path);
+	if (error)
+		return error;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+	error = vns_chroot_inode_permission(mnt_idmap(path.mnt),
+					    d_inode(path.dentry),
+					    MAY_EXEC | MAY_CHDIR);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+	error = vns_chroot_inode_permission(mnt_user_ns(path.mnt),
+					    d_inode(path.dentry),
+					    MAY_EXEC | MAY_CHDIR);
+#else
+	error = vns_chroot_inode_permission(d_inode(path.dentry),
+					    MAY_EXEC | MAY_CHDIR);
+#endif
+	if (error)
+		goto out;
+
+	error = -EPERM;
+	if (!ns_capable(ns, CAP_SYS_CHROOT))
+		goto out;
+
+	if (vns_security_path_chroot) {
+		error = vns_security_path_chroot(&path);
+		if (error)
+			goto out;
+	}
+
+	vns_chroot_set_fs_root(current->fs, &path);
+	error = 0;
+out:
+	vns_chroot_path_put(&path);
+	if (retry_estale(error, lookup_flags)) {
+		lookup_flags |= LOOKUP_REVAL;
+		goto retry;
+	}
+	return error;
+}
+
+int vns_userns_chroot_prepare(void)
+{
+	vns_chroot_user_path = (vns_user_path_fn)
+		shadow_hook_resolve("user_path_at_empty");
+	/* 6.12 dropped user_path_at_empty(); user_path_at() is the same
+	 * lookup without the empty-name out parameter. */
+	vns_chroot_user_path_at = (vns_user_path_at_fn)
+		shadow_hook_resolve("user_path_at");
+	vns_chroot_path_put = (vns_path_put_fn)
+		shadow_hook_resolve("path_put");
+	vns_chroot_inode_permission = (vns_inode_permission_fn)
+		shadow_hook_resolve("inode_permission");
+	vns_chroot_set_fs_root = (void (*)(struct fs_struct *, const struct path *))
+		shadow_hook_resolve("set_fs_root");
+	vns_security_path_chroot = (int (*)(const struct path *))
+		shadow_hook_resolve("security_path_chroot");
+	if ((!vns_chroot_user_path && !vns_chroot_user_path_at) ||
+	    !vns_chroot_path_put ||
+	    !vns_chroot_inode_permission || !vns_chroot_set_fs_root) {
+		LKM4CTR_WARN("vendor_kernel",
+			     "chroot emulation unavailable: unresolved kernel helper");
+		return -ENOENT;
+	}
+	return 0;
+}
+
 static struct shadow_hook vendor_kernel_getuid_hook =
 	SHADOW_HOOK(vendor_kernel_getuid_names, vendor_kernel_hook_getuid, &real_sys_getuid);
 static struct shadow_hook vendor_kernel_geteuid_hook =
@@ -588,6 +721,8 @@ static struct shadow_hook vendor_kernel_setgroups_hook =
 	SHADOW_HOOK(vendor_kernel_setgroups_names, vendor_kernel_hook_setgroups, &real_sys_setgroups);
 static struct shadow_hook vendor_kernel_prctl_hook =
 	SHADOW_HOOK(vendor_kernel_prctl_names, vendor_kernel_hook_prctl, &real_sys_prctl);
+static struct shadow_hook vendor_kernel_chroot_hook =
+	SHADOW_HOOK(vendor_kernel_chroot_names, vendor_kernel_hook_chroot, &real_sys_chroot);
 
 struct shadow_hook *vendor_kernel_userns_hooks[] = {
 	&vendor_kernel_getuid_hook,
@@ -604,5 +739,6 @@ struct shadow_hook *vendor_kernel_userns_hooks[] = {
 	&vendor_kernel_setresgid_hook,
 	&vendor_kernel_setgroups_hook,
 	&vendor_kernel_prctl_hook,
+	&vendor_kernel_chroot_hook,
 	NULL,
 };

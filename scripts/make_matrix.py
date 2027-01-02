@@ -21,9 +21,11 @@ DEFAULT_KMIS = [
 ]
 
 raw = (sys.argv[1] if len(sys.argv) > 1 else '').strip()
-if raw:
-    items = [k.strip() for k in raw.split(',') if k.strip()]
-else:
+if not raw or raw.lower() == 'all':
     items = DEFAULT_KMIS
+else:
+    items = [k.strip() for k in raw.split(',') if k.strip()]
+    if 'all' in (k.lower() for k in items):
+        items = DEFAULT_KMIS
 
 print(json.dumps({'kmi': items}))

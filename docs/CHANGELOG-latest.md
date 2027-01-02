@@ -1,50 +1,49 @@
-## v0.2.4 - 2026-12-27
-
-### 新增
-
-- **midas_nsfix**：新增独立模块，保护一加 `oplus_bsp_midas` 的
-  `android_vh_cpufreq_acct_update_power` cpufreq 统计钩子，避免容器任务在非初始
-  PID namespace 中被 timer tick 记账时因 `find_task_by_vpid()` 返回 NULL 而触发
-  panic。支持干跑与模块开关。
+## v0.2.5 - 2026-12-31
 
 ### 修复
 
-- **midas_nsfix**：改用 tracepoint 包装器替代 `find_task_by_vpid()` kprobe。
-  timer tick 落在 lkm4ctr 的 kretprobe trampoline 内时，内核会走 kprobe 重入
-  路径并跳过嵌套 kprobe 的 pre_handler，导致厂商回调在非初始 PID namespace 中
-  解引用 NULL task；tracepoint 包装器对这类任务跳过厂商回调，宿主任务继续调用
-  原回调，模块卸载时恢复原回调。
+- **模拟 user namespace 中的 chroot(2)**：内核无 `CONFIG_USER_NS` 时，
+  shadow hook `chroot` 系统调用，在调用者处于模拟 user namespace 时用该
+  namespace 重做路径查找与权限检查（Firefox 内容沙箱报
+  `sandbox chroot: EPERM`，#18）。`user_path_at_empty`/`user_path_at`、
+  `path_put`、`inode_permission`、`set_fs_root`、`security_path_chroot`
+  改为运行期解析，6.12 上没有 `user_path_at_empty` 时改用
+  `user_path_at()`。
+- **procfs id-map 文件的存在性检查**：`access(2)` / `faccessat(2)` /
+  `faccessat2(2)` 现在把合成的 `setgroups` / `uid_map` / `gid_map` /
+  `projid_map` 文件报告为存在（`X_OK` 返回 `EACCES`），而不再返回
+  `ENOENT`，与 open fallback 的行为一致。修复 Chromium 凭据沙箱跳过
+  `setgroups=deny` 写入、随后 gid_map 写入 EPERM 的问题（#19）。
 
 ### 变更
 
-- **发布流程**：CHANGELOG 缺少当前发布 tag 对应的条目时不再中止发布，而是生成
-  占位 Release Notes 和占位 `CHANGELOG-latest.md`；`gen_release_meta.py` 新增
-  `--allow-missing-changelog` 参数，默认仍保持严格报错行为。
+- VM 测试新增 `userns-chroot`（新 user namespace 内 chroot）与
+  `userns-idmap-access`（对 id-map 文件做 access/faccessat/faccessat2）。
+- CI：`make_matrix.py` 将 `all` 展开为完整 KMI 列表。
 
 ---
 
-## 0.2.4 - 2026-12-27
-
-### Added
-
-- `midas_nsfix`: standalone module protecting the OnePlus `oplus_bsp_midas`
-  `android_vh_cpufreq_acct_update_power` cpufreq accounting hook from the
-  NULL-task panic when a container process is accounted from a non-initial
-  PID namespace. Supports dry-run and module switching.
+## 0.2.5 - 2026-12-31
 
 ### Fixed
 
-- `midas_nsfix`: replaced the `find_task_by_vpid()` kprobe guard with a
-  wrapper on the `android_vh_cpufreq_acct_update_power` tracepoint. A kprobe
-  is skipped by the kernel's reentrant kprobe path when a timer tick lands
-  inside an lkm4ctr kretprobe trampoline, allowing the vendor callback to
-  dereference a NULL task in a non-initial PID namespace. The tracepoint
-  wrapper skips the vendor callback for such tasks and keeps it for host
-  tasks; the original callback is restored on module exit.
+- chroot(2) inside an emulated user namespace: shadow-hook the chroot
+  syscall and re-run the lookup/permission steps against the task's own
+  user namespace when the kernel was built without `CONFIG_USER_NS`
+  (Firefox content sandbox dies with `sandbox chroot: EPERM`, #18).
+  Kernel helpers (`user_path_at_empty`/`user_path_at`, `path_put`,
+  `inode_permission`, `set_fs_root`, `security_path_chroot`) are resolved
+  at runtime, with `user_path_at()` picked on 6.12 where
+  `user_path_at_empty` was dropped.
+- Procfs id-map existence checks: `access(2)`/`faccessat(2)`/
+  `faccessat2(2)` now report the fabricated `setgroups`/`uid_map`/
+  `gid_map`/`projid_map` files as present (`EACCES` for `X_OK`) instead of
+  `ENOENT`, matching what the open fallback serves. Fixes Chromium's
+  credentials sandbox skipping `setgroups=deny` and failing its gid_map
+  write with EPERM (#19).
 
 ### Changed
 
-- Release workflow: when the changelogs have no entry for the release tag,
-  generate fallback release notes and a placeholder `CHANGELOG-latest.md`
-  instead of aborting. `gen_release_meta.py` gains
-  `--allow-missing-changelog`; the strict default behavior is unchanged.
+- VM tests: new `userns-chroot` (chroot inside a fresh user namespace) and
+  `userns-idmap-access` (access/faccessat/faccessat2 on the id-map files).
+- CI: `make_matrix.py` expands `all` to the full KMI list.
